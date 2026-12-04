@@ -115,7 +115,7 @@ findAny({ "点1", "点2", "点3" })
 - `--json` 必须放在子命令前面；输出为 JSONL（print 事件含 `time`/`file`/`line`/`message`），可用 `grep -o '"message": "[^"]*"'` 粗筛日志。
 - 输出不要接 `| head` 等管道：SIGPIPE 会提前杀掉 CLI 导致打包/运行中断；需要后台监控时直接后台运行并轮询输出文件。
 - `-s` 为 adb 设备序号（如 `emulator-5556`，雷电模拟器）；adb 优先使用 PATH 中已有的，找不到再用模拟器自带的 adb（在模拟器安装目录下查找），不要写死本机路径；shell/pull 带 `/sdcard` 路径时必须加 `MSYS_NO_PATHCONV=1`。
-- 设备日志同时落在 `/sdcard/lazyide_dbg_*.log`（/sdcard 根目录）；`snapShot` 截图落在 `/sdcard/pictures`。
+- 设备日志同时落在 `/sdcard/lazyide_dbg_*.log`（/sdcard 根目录）；`snapShot` 截图保存在 `/sdcard/pictures/Screenshots`。
 - 不推荐 `0.py run`：依赖 win32gui 前台化懒人精灵 IDE 按 F5，窗口激活链路脆弱且日志不可读。
 - 项目暂时不支持断点调试，需要多用 `util.lua` 中的 `log.debug` 写调试信息,`log.info` 写重要信息,`log.warn` 写警告信息,`log.error` 写错误信息
 - 运行中需要截图确认状态时可以使用 `snapShot` 函数（参考`docs\lr_api.lua`），截图保存在模拟器的 `.env` 中的 `SIMULATOR_SHARED_FOLDER_PATH`；PC 端可通过 `.env` 中的 `PC_SHARED_FOLDER_PATH` 直接读取这些截图
