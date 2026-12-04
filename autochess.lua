@@ -120,9 +120,10 @@ local findNoBadgeTeam = function()
     local dy = 210
     for col = 0, 3 do
         for row = 0, 3 do
-            local l = scale(x + row * dx)
+            --只框角标圆角方框(x起10~55,y起0~39):原55x55会把左下角的头像框进来,青色高光的头发/皮肤会撞彩色角标色(2026-12-04)
+            local l = scale(x + row * dx + 10)
             local t = scale(y + col * dy)
-            local b = scale(y + col * dy + 55)
+            local b = scale(y + col * dy + 39)
             local r = scale(x + row * dx + 55)
 
             if find_color({ l, t, r, b }, badgeList[2], 1, 0.9) then
