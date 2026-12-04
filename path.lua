@@ -6451,6 +6451,7 @@ path.商店搬空 = function()
     end
 
     if hd_nickname == "CF" then --怪猎活动
+        log("怪猎活动商店")
         if not wait(function()
                 tap("活动商店导航")
                 ssleep(1)
@@ -6492,18 +6493,23 @@ path.商店搬空 = function()
 
     if not wait(function()
             tap("活动商店导航")
-            ssleep(.2)
+            ssleep(.5)
             if findOne("商店主页") then return true end
-        end, 10) then
+        end, 10, .5) then
+        log.warn("未发现商店主页,可能需要重新取色")
     end
     ssleep(0.5)
     disappear("正在提交反馈至神经", network_timeout) -- 防止各种掉帧等导致卡在领取等页面
     log.debug("进入商店,开始购买")
     local 回到商店主页 = function()
         if not wait(function()
-                if findOne("商店主页") then return true end
+                if findOne("商店主页") then
+                    log.debug("回到商店主页")
+                    return true
+                end
                 tap("商店顶栏")
             end, 10, .2) then
+            log.warn("未发现商店主页")
             return
         end
     end
