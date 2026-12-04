@@ -150,14 +150,31 @@ local function infrastCardMood(anchor)
     return 0
 end
 
+local abyssalHunters = { ["斯卡蒂"] = true, ["幽灵鲨"] = true, ["乌尔比安"] = true, ["安哲拉"] = true }
+
+local function infrastAbyssalEnabled(stationType)
+    return stationType == "制造站" and not not_use_ocr and isCharExsit and isCharExsit["歌蕾蒂娅"]
+end
+
+local function infrastUnseenAbyssal(stationType)
+    local unseen = {}
+    if infrastAbyssalEnabled(stationType) then
+        for name in pairs(abyssalHunters) do
+            if not isCharExsit[name] then unseen[name] = true end
+        end
+    end
+    return unseen
+end
+
 ---识别单张干员卡片
 ---@param v table 卡片锚点 {x, y}
 ---@param pngdata table 该组干员属于那种建筑(技能图标模板集)
 ---@param pageid number 页码
 ---@param stationType string 建筑类型(决定 OCR 策略:仅制造站/发电站/宿舍/控制中枢 OCR 名字)
 ---@param moodOnly boolean 仅识别心情,不识别技能
+---@param skipSkills boolean|nil 越过技能扫描边界后保留心情和名字识别
 ---@return table 卡片条目 {png, png2, mood, icon1, pageid, name}
-scanInfrastCard = function(v, pngdata, pageid, stationType, moodOnly)
+scanInfrastCard = function(v, pngdata, pageid, stationType, moodOnly, skipSkills)
     -- 技能图标1坐标
     local icon1 = {
         v[1] + scale(7), v[2] + scale(18), v[1] + scale(60), v[2] + scale(70),
@@ -187,7 +204,7 @@ scanInfrastCard = function(v, pngdata, pageid, stationType, moodOnly)
 
     local png = 'empty1'
     local png2 = 'empty2'
-    if not moodOnly then
+    if not moodOnly and not skipSkills then
         png = findBuildingSkill(icon1[1], icon1[2], icon1[3], icon1[4], pngdata) or
             png
         --log("png1", png, name)
@@ -208,7 +225,8 @@ end
 ---@param pageid number 最大翻页次数
 ---@param mood_only boolean 仅识别心情
 ---@param stationType string 建筑类型
-discover = still_wrapper(function(operators, pngdata, pageid, mood_only, stationType)
+---@param abyssalScan table|nil 深海猎人跨页识别进度
+discover = still_wrapper(function(operators, pngdata, pageid, mood_only, stationType, abyssalScan)
     local card = scanInfrastCardAnchors()
     log.debug(#card)
     if #card == 0 then
@@ -218,19 +236,26 @@ discover = still_wrapper(function(operators, pngdata, pageid, mood_only, station
 
     local empty1_num = 0
     for idx, v in pairs(card) do
-        local item = scanInfrastCard(v, pngdata, pageid, stationType, mood_only)
+        local nameOnly = abyssalScan and abyssalScan.nameOnly
+        local item = scanInfrastCard(v, pngdata, pageid, stationType, mood_only, nameOnly)
         -- 已到结尾，返回
-        if not mood_only and item[1] == 'empty1' then
+        if not nameOnly and not mood_only and item[1] == 'empty1' then
             log("未识别到技能1", item[6])
             empty1_num = empty1_num + 1
             -- 第一页有可能有多个
             if (pageid > 1 and empty1_num > 1) or (pageid == 1 and empty1_num > 3) then
                 log("page end", item[4], idx, v)
-                return true
+                if not abyssalScan or not next(abyssalScan.unseen) then return true end
+                abyssalScan.nameOnly = true
             end
         end
-        --log.debug(idx, item[1], item[3], item[6])
-        table.insert(operators, item)
+        local name = item[6]
+        local unseen = abyssalScan and abyssalScan.unseen
+        if not (abyssalScan and abyssalScan.nameOnly) or (unseen and unseen[name]) then
+            table.insert(operators, item)
+        end
+        if unseen and unseen[name] then unseen[name] = nil end
+        if abyssalScan and abyssalScan.nameOnly and not next(unseen) then return true end
     end
     --log.debug(operators)
 end)
@@ -705,6 +730,7 @@ manufacturingStationOperatorBest = function(operator, tradingStationNum,
     -- 2. 12心情以下干员不考虑，也忽略心情消耗
     local base, disable_moon_effect, storage, storages, standard, all, station,
     station_only, only_need, robot, abyssal_hunter
+    local abyssalEnabled = infrastAbyssalEnabled("制造站")
 
     ---@param icons table {[技能1,技能2,name1],[技能1,技能2,name2],[技能1,技能2,name3]}
     local score = function(icons)
@@ -969,14 +995,20 @@ manufacturingStationOperatorBest = function(operator, tradingStationNum,
                 if goodType == '源石' then base = base + 0.3001 end
             elseif icon == 'bskill_man_constrlv' then
                 robot = min(64, robot + totalStationLevel)
-            elseif icon == 'abyssal_hunter' then
-                local name = icons[operatoridx][3]
-                abyssal_hunter = abyssal_hunter + 1
-                if abyssal_hunter < 3 and not isCharExsit[name] then
-                    base = base + 0.40 + 0.001 --加一点超过槐琥之类
-                end
             elseif icon == 'empty' then
                 log('empty')
+            end
+        end
+
+        -- 歌蕾蒂娅的联动最多给两名实际进驻的深海猎人加成。
+        if abyssalEnabled then
+            for _, operator in ipairs(icons) do
+                local name = operator[3]
+                if abyssalHunters[name] and not isCharExsit[name] then
+                    abyssal_hunter = abyssal_hunter + 1
+                    base = base + 0.40 + 0.001 -- 加一点超过槐琥之类
+                    if abyssal_hunter == 2 then break end
+                end
             end
         end
 
@@ -1073,9 +1105,13 @@ manufacturingStationOperatorBest = function(operator, tradingStationNum,
     local minAllowedMood = shift_min_mood
     if disable_shift_mood then minAllowedMood = -1 end
     operator = table.filter(operator,
-        function(x) return x[3] >= minAllowedMood end)
+        function(card)
+            local name = card[6]
+            return card[3] >= minAllowedMood and
+                (not card.nameOnly or (abyssalEnabled and abyssalHunters[name] and not isCharExsit[name]))
+        end)
     -- 移除心情
-    operatorIcon = map(function(x) return { x[1], x[2], x[6] } end, operator)
+    local operatorIcon = map(function(x) return { x[1], x[2], x[6] or "" } end, operator)
 
     -- 遍历全部组合
     local best = {}
@@ -1317,70 +1353,6 @@ initPngdata = function()
     log("基建图标数据初始化完成")
 end
 
-local function 选择深海猎人(干员目录)
-    local 未选 = {}
-    for _, name in ipairs(干员目录) do 未选[name] = true end
-    for _ = 1, 18 do
-        keepCapture()
-        local 上排 = 干员名ocr校正(ocrex("基建上排干员范围"))
-        local 下排 = 干员名ocr校正(ocrex("基建下排干员范围"))
-        releaseCapture()
-        for _, 行 in ipairs({ 上排, 下排 }) do
-            for _, 结果 in ipairs(行) do
-                if 未选[结果.text] then
-                    tap({ 结果.r - scale(100), 结果.b - scale(200) })
-                    sleep(300)
-                    未选[结果.text] = nil
-                end
-            end
-        end
-        if not next(未选) then return true end
-        local previous = sample("干员第一个")
-        swipo()
-        if findOne(previous) then break end
-    end
-    return false
-end
-
----按职业筛选，通过 OCR 选中全部指定的深海猎人。
-chooseOperatorByOcr = function(干员)
-    local 职业分组 = {}
-    for _, name in ipairs(干员) do
-        local 职业 = 干员职业[name]
-        if not 职业 then return false end
-        职业分组[职业] = 职业分组[职业] or {}
-        table.insert(职业分组[职业], name)
-    end
-    local selected = true
-    if not appear("筛选") then return false end
-    tap("职业选择")
-    if not appear("职业选择", 2) then return false end
-    for index, 职业 in ipairs(operator_job) do
-        local 组 = 职业分组[职业]
-        if 组 then
-            local 选项 = "普通作战编队列表" .. index
-            if not findOne(选项) then
-                tap(选项)
-                if not appear(选项) then
-                    selected = false
-                    break
-                end
-                sleep(200)
-            end
-            if not 选择深海猎人(组) then
-                selected = false
-                break
-            end
-        end
-    end
-    if not findOne("职业选择") then
-        tap("职业选择")
-        appear("职业选择", 2)
-    end
-    if findOne("职业选择") then tap("职业选择") end
-    return appear("筛选", 2) and selected
-end
-
 -- 同类型设施之间保留空闲干员的顺序。刚换下的在岗干员已知身份，位置由下一设施的页面确定。
 local infrastMissingTolerance = 1
 
@@ -1416,7 +1388,8 @@ local function infrastSameCard(first, second)
     if infrastSamePortrait(first.portrait, second.portrait) then return true end
     local firstName, secondName = infrastCardName(first), infrastCardName(second)
     if firstName and secondName then
-        return firstName == secondName and first[1] == second[1] and first[2] == second[2]
+        return firstName == secondName and
+            (first.nameOnly or second.nameOnly or (first[1] == second[1] and first[2] == second[2]))
     end
     return (first[1] == second[1] and infrastUniqueSkillOwner(first[1]) ~= nil) or
         (first[2] == second[2] and infrastUniqueSkillOwner(first[2]) ~= nil)
@@ -1492,19 +1465,7 @@ local function infrastPoolAfterSelection(stationType, transaction)
     local cards, pending = {}, {}
     local selected = {}
     for _, card in ipairs(transaction.best) do
-        if card[1] == "abyssal_hunter" then
-            local found
-            for _, real in ipairs(transaction.cards) do
-                if infrastCardName(real) == card[6] then
-                    if found then return nil end
-                    found = real
-                end
-            end
-            if not found then return nil end
-            selected[found] = true
-        else
-            selected[card] = true
-        end
+        selected[card] = true
     end
     for _, card in ipairs(transaction.cards) do
         if not selected[card] then
@@ -1522,10 +1483,12 @@ end
 
 local function infrastApplyStationLinks(stationType, best)
     if stationType == "制造站" then
+        local abyssalEnabled = infrastAbyssalEnabled(stationType)
         for _, card in ipairs(best) do
             if table.findv(card, "bskill_man_spd_bd2") then
                 isCharExsit["迷迭香"] = true
-            elseif card[1] == "abyssal_hunter" then
+            end
+            if abyssalEnabled and abyssalHunters[card[6]] then
                 isCharExsit[card[6]] = true
             end
         end
@@ -1567,29 +1530,6 @@ infrastPoolFinish = function(stationType, transaction, confirmed)
     infrastPool = transaction.cards and infrastPoolAfterSelection(stationType, transaction) or { type = stationType }
     log.info("基建干员池确认", stationType, infrastPool.cards and #infrastPool.cards or 0,
         infrastPool.pending and #infrastPool.pending or 0)
-end
-
----深海猎人候选注入(歌蕾蒂娅在场时的制造站特殊处理,原 chooseOperator 逻辑)
----向 operator 尾部追加 4 个 png=abyssal_hunter 的伪条目(非真实列表卡片),选中后由
----chooseOperatorByOcr 按 OCR 名字选人;这些干员被抽离但不在池子记账,靠按名字移除兜底
----@param stationType string 设施类型(仅制造站生效)
----@param operator table 候选干员数组(原地追加伪条目)
-infrastAppendAbyssal = function(stationType, operator)
-    if not not_use_ocr and stationType == "制造站" and isCharExsit["歌蕾蒂娅"] then
-        -- 自定义深海猎人技能为"abyssal_hunter"
-        table.insert(operator,
-            { "abyssal_hunter", "empty2", 24, { scale(301), scale(901), scale(301), scale(901) }, 20, "斯卡蒂" })
-        table.insert(operator,
-            { "abyssal_hunter", "empty2", 24, { scale(301), scale(901), scale(301), scale(901) }, 20, "幽灵鲨" })
-        table.insert(operator,
-            { "abyssal_hunter", "empty2", 24, { scale(301), scale(901), scale(301), scale(901) }, 20, "乌尔比安" })
-        table.insert(operator,
-            { "abyssal_hunter", "empty2", 24, { scale(301), scale(901), scale(301), scale(901) }, 20, "安哲拉" })
-
-        if not 干员职业 then
-            干员职业 = JsonDecode(readFile("character_type_list.json"))
-        end
-    end
 end
 
 ---按设施类型计算最优干员组合。四类干员池设施在提交进驻时更新联动。
@@ -1663,6 +1603,8 @@ infrastOperatorBest = function(stationType, operator, goodType, stationLevel,
 end
 
 local infrastMaxPages = 10
+-- 无制造技能的深海猎人可能排在普通技能扫描范围之后。
+local infrastMaxAbyssalPages = 60
 
 ---沿用基建翻页的首卡采样。返回网格时保留该页截图，由调用方释放。
 local function infrastNextPage()
@@ -1705,11 +1647,12 @@ local function infrastCardAt(card, anchor, page, minMood)
         portrait = infrastPortrait(anchor),
         anchor = anchor,
         resident = card.resident,
+        nameOnly = card.nameOnly,
     }
 end
 
-local function infrastScanPoolCard(stationType, anchor, page)
-    local card = scanInfrastCard(anchor, stationType2pngData[stationType], page, stationType)
+local function infrastScanPoolCard(stationType, anchor, page, nameOnly)
+    local card = scanInfrastCard(anchor, stationType2pngData[stationType], page, stationType, false, nameOnly)
     card.portrait = infrastPortrait(anchor)
     card.anchor = anchor
     return card
@@ -1725,28 +1668,40 @@ local function infrastScanRoster(stationType, capacity)
     end
 
     local cards = {}
+    local unseen = infrastUnseenAbyssal(stationType)
+    local maxPages = next(unseen) and infrastMaxAbyssalPages or infrastMaxPages
+    local nameOnly = false
     local resident, scanned, lastPage = true, 0, 0
-    for page = 1, infrastMaxPages do
+    for page = 1, maxPages do
         local slots = grid.slots
         local unknown, stop = 0, false
         lastPage = page
         for index = 1, #slots do
             local anchor = slots[index]
-            local card = infrastScanPoolCard(stationType, anchor, page)
-            scanned = scanned + 1
+            local card = infrastScanPoolCard(stationType, anchor, page, nameOnly)
+            if not nameOnly then scanned = scanned + 1 end
             resident = resident and page == 1 and index <= capacity and infrastHasRoomBadge(anchor)
             card.resident = resident or nil
-            if card[1] == "empty1" and not resident then
+            if not nameOnly and card[1] == "empty1" and not resident then
                 unknown = unknown + 1
                 if unknown > (page == 1 and 3 or 1) then
-                    stop = true
-                    break
+                    if not next(unseen) then
+                        stop = true
+                        break
+                    end
+                    nameOnly = true
                 end
             end
+            card.nameOnly = nameOnly or nil
             cards[#cards + 1] = card
+            if unseen[card[6]] then unseen[card[6]] = nil end
+            if nameOnly and not next(unseen) then
+                stop = true
+                break
+            end
         end
         releaseCapture()
-        if stop or page == infrastMaxPages then break end
+        if stop or page == maxPages then break end
 
         local nextGrid = infrastNextPage()
         if nextGrid == false then return nil, "翻页后识别不到有效卡片，上一页 " .. page end
@@ -1767,6 +1722,11 @@ end
 
 -- 通过原缓存条目关联评分目标。补扫插入卡后，同一目标仍能找到新的坐标。
 local function infrastRecordCard(state, source, card, visible)
+    if card[1] == "empty1" then card.nameOnly = source.nameOnly end
+    local name = source[6]
+    if abyssalHunters[name] and card[6] ~= name and infrastSamePortrait(card.portrait, source.portrait) then
+        card[6] = name
+    end
     state.cards[#state.cards + 1] = card
     if state.targets[source] then
         state.targets[source] = nil
@@ -1897,17 +1857,12 @@ local function infrastSelectionState(stationType, expected, pending, missing, sc
     }
 end
 
--- 全扫首站和复用后续站共用翻页定位，按当前页的列重叠找到真实卡位。
+-- 全扫首站和复用后续站共用翻页定位，按末列和目标卡片核对真实卡位。
 local function infrastSelectRoster(stationType, state, grid, best)
     local startTime = time()
-    local names, selected = {}, {}
+    local selected = {}
     for _, card in ipairs(best) do
-        if card[1] == "abyssal_hunter" then
-            names[#names + 1] = card[6]
-            selected[#selected + 1] = card
-        else
-            state.targets[card] = true
-        end
+        state.targets[card] = true
     end
     local visible, reason = {}, nil
     if state.fullScan then
@@ -1924,6 +1879,7 @@ local function infrastSelectRoster(stationType, state, grid, best)
     end
 
     local page = 1
+    local maxPages = infrastAbyssalEnabled(stationType) and infrastMaxAbyssalPages or infrastMaxPages
     local function correctedPool()
         local corrected = infrastRosterSnapshot(state)
         corrected.best = {}
@@ -1964,7 +1920,7 @@ local function infrastSelectRoster(stationType, state, grid, best)
             return nil, "目标干员点选失败，页 " .. page
         end
         if not next(state.targets) then break end
-        if page >= infrastMaxPages then return nil, "已到选人页数上限" end
+        if page >= maxPages then return nil, "已到选人页数上限" end
         local nextGrid = infrastNextPage()
         if nextGrid == false then return nil, "翻页后识别不到有效卡片，上一页 " .. page end
         if not nextGrid then
@@ -1982,11 +1938,6 @@ local function infrastSelectRoster(stationType, state, grid, best)
         if not visible then return nil, reason end
         if reason then return nil, reason, correctedPool() end
     end
-    if #names > 0 then
-        if page > 1 then swipo(true) end
-        if not chooseOperatorByOcr(names) then return nil, "深海猎人选人失败" end
-    end
-
     if state.fullScan then
         log.info("基建全扫后选人完成", stationType, "选人到达页", page,
             "末列读卡", state.probes, "补扫页数", state.repaired, "耗时", time() - startTime)
@@ -2060,10 +2011,7 @@ local function choosePooledInfrastOperator(stationType, goodType, stationLevel, 
     local pool = infrastPool
     if not pool or pool.type ~= stationType or not pool.cards then pool = nil end
     local function scoreRoster(cards)
-        local candidates = {}
-        for _, card in ipairs(cards) do candidates[#candidates + 1] = card end
-        infrastAppendAbyssal(stationType, candidates)
-        local best, score = infrastOperatorBest(stationType, candidates, goodType, stationLevel,
+        local best, score = infrastOperatorBest(stationType, cards, goodType, stationLevel,
             tradingStationNum, powerStationNum, dormitoryCapacity, dormitoryLevelSum, goldStationNum, totalStationLevel)
         log.info("基建换班选人", stationType, best and #best or 0, score)
         return best
@@ -2142,11 +2090,12 @@ chooseOperator = function(stationType, goodType, stationLevel,
 
     -- ==> 滑动获取所有技能
 
-    local maxSwipTimes = 10
+    local abyssalScan = { unseen = infrastUnseenAbyssal(stationType) }
+    local maxSwipTimes = next(abyssalScan.unseen) and infrastMaxAbyssalPages or infrastMaxPages
     local operator = {}
     for i = 1, maxSwipTimes do
         -- log(stationType, #stationType2pngData[stationType])
-        if discover(operator, stationType2pngData[stationType], i, false, stationType) then break end
+        if discover(operator, stationType2pngData[stationType], i, false, stationType, abyssalScan) then break end
         if stationType == "肥鸭" then break end
 
         local state = sample("干员第一个")
@@ -2165,8 +2114,6 @@ chooseOperator = function(stationType, goodType, stationLevel,
         end
         if not moved then break end
     end
-    infrastAppendAbyssal(stationType, operator)
-
     swipo(true, true)
     local start_time = time()
 
@@ -2202,36 +2149,23 @@ chooseOperator = function(stationType, goodType, stationLevel,
     for i = 1, #best do
         log(i, best[i])
         while best[i][5] > pageid do
-            if not table.findv({ "abyssal_hunter" }, best[i][1]) then
-                local state = sample("干员第一个")
-                for j = 1, 3 do
-                    log("844尝试翻页", j)
-                    if findOne("正在提交反馈至神经") then
-                        disappear("正在提交反馈至神经", network_timeout)
-                        ssleep(.5)
-                    end
-                    swipo()
-                    if not findOne(state) then break end
+            local state = sample("干员第一个")
+            for j = 1, 3 do
+                log("844尝试翻页", j)
+                if findOne("正在提交反馈至神经") then
+                    disappear("正在提交反馈至神经", network_timeout)
+                    ssleep(.5)
                 end
+                swipo()
+                if not findOne(state) then break end
             end
             pageid = pageid + 1
         end
-        if not table.findv({ "abyssal_hunter" }, best[i][1]) then
-            local p = best[i][4]
-            tap({ p[1] + scale(106), p[2] })
-            sleep(50)
-        end
+        local p = best[i][4]
+        tap({ p[1] + scale(106), p[2] })
+        sleep(50)
     end
 
-    local names = {}
-    for i = 1, #best do
-        log.debug(i, best[i])
-        if table.findv({ "abyssal_hunter" }, best[i][1]) then
-            table.insert(names, best[i][6])
-        end
-    end
-    log(names)
-    if #names > 0 and not chooseOperatorByOcr(names) then return false end
     swipo(true, true)
 
     if pooledInfrastTypes[stationType] then return true, { best = best } end
