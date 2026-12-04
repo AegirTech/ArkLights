@@ -542,11 +542,7 @@ end
 end ]]
 
 ib.战斗识别干员 = function()
-    local ret = ocrex("ib_战斗中干员名字范围")
-    if #ret == 1 then
-        ret = 干员名ocr校正(ret)
-        return ret[1]["text"]
-    end
+    return 识别战斗干员名("ib_战斗中干员名字范围")
 end
 
 ib.识别未部署干员 = function()
@@ -665,11 +661,7 @@ end
 
 ib.战斗识别干员 = function()
     point["战斗中干员名字范围"] = { scale(20), scale(275), scale(318), scale(318) }
-    local ret = ocrex("战斗中干员名字范围")
-    if #ret == 1 then
-        ret = 干员名ocr校正(ret)
-        return ret[1]["text"]
-    end
+    return 识别战斗干员名("战斗中干员名字范围")
 end
 
 ib.撤退干员 = function(坐标)

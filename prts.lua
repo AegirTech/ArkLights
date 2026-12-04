@@ -2055,13 +2055,24 @@ end
     return ret
 end
 
+识别战斗干员名 = function(范围名)
+    -- 干员名靠左显示，右侧的立绘有时也会产生识别框。
+    local 最大左边界 = point[范围名][1] + scale(48)
+    local 候选
+    for _, 结果 in ipairs(ocrex(范围名)) do
+        if 结果.l <= 最大左边界 then
+            if 候选 then return nil end
+            候选 = 结果
+        end
+    end
+    if 候选 then
+        return 干员名ocr校正({ 候选 })[1].text
+    end
+end
+
 战斗识别干员 = function()
     point["战斗中干员名字范围"] = { scale(20 - 12 * 是否保全图), scale(275 - 是否保全图 * 118), scale(318), scale(318 - 是否保全图 * 118) }
-    local ret = ocrex("战斗中干员名字范围")
-    if #ret == 1 then
-        ret = 干员名ocr校正(ret)
-        return ret[1]["text"]
-    end
+    return 识别战斗干员名("战斗中干员名字范围")
 end
 
 释放技能 = function(干员)
