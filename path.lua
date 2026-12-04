@@ -6496,7 +6496,7 @@ path.商店搬空 = function()
             ssleep(.5)
             if findOne("商店主页") then return true end
         end, 10, .5) then
-        log.warn("未发现商店主页,可能需要重新取色")
+        log.warn("未发现商店主页")
     end
     ssleep(0.5)
     disappear("正在提交反馈至神经", network_timeout) -- 防止各种掉帧等导致卡在领取等页面
@@ -6509,7 +6509,7 @@ path.商店搬空 = function()
                 end
                 tap("商店顶栏")
             end, 10, .2) then
-            log.warn("未发现商店主页")
+            log.warn("未发现商店主页,可能需要重新取色")
             return
         end
     end
