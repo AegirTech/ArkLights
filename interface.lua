@@ -483,6 +483,65 @@ multi_account_config_remove_once_choice = function(append)
     return choice
 end
 
+--- 多账号设置中已填写的账号序号(账号或密码任一非空), 升序
+--- 读取已保存的多账号配置(离开多账号页面时必保存), 因此其他页面的按钮也能拿到最新账号
+---@return integer[]
+multi_account_filled_index = function()
+    local content = loadOneUIConfig("multi_account")
+    local index = {}
+    for i = 1, multi_account_num do
+        local username = string.commonmap(strOr(content["username" .. i])):trim()
+        local password = string.commonmap(strOr(content["password" .. i])):trim()
+        if #username > 0 or #password > 0 then table.insert(index, i) end
+    end
+    return index
+end
+
+--- 多账号选择输入框首位数字加减, 供输入框右侧 +/- 按钮点击
+--- 首位是区间(如 1-7)时首数字在 1 到区间上界间循环: 加为 2-7, 减为 7-7
+--- 首位是单个数字(如 1)时跳到下一个/上一个已填写的账号, 到头则循环到另一头: 加为下一个非空账号, 减为最后一个非空账号
+--- 其余数字与 # 之后的本次临时账号原样保留
+---@param step integer 1 加一, -1 减一
+---@param id string? 输入框控件名, 其他功能页传 extra_multi_account_choice
+multi_account_choice_step = function(step, id)
+    id = id or "multi_account_choice"
+    local text = string.commonmap(ui.getText(id) or '')
+
+    -- 拆出 # 之后的本次临时账号
+    local once = ''
+    local pos = text:find('#')
+    if pos then
+        once = text:sub(pos)
+        text = text:sub(1, pos - 1)
+    end
+
+    local token = string.filterSplit(text)
+    local s, e = (token[1] or ''):match('^(%d+)%-(%d+)$')
+    local target
+    if s then
+        s, e = tonumber(s), tonumber(e)
+        target = (s - 1 + step) % math.max(s, e, 1) + 1
+    else
+        local filled = multi_account_filled_index()
+        if #filled == 0 then return end
+        local cur = tonumber(token[1]) or 0
+        if step > 0 then
+            target = table.findv(filled, function(i) return i > cur end) or filled[1]
+        else
+            for j = #filled, 1, -1 do
+                if filled[j] < cur then
+                    target = filled[j]
+                    break
+                end
+            end
+            target = target or filled[#filled]
+        end
+    end
+
+    token[1] = s and target .. '-' .. e or target
+    ui.setText(id, table.concat(token, ' ') .. (#once > 0 and ' ' .. once or ''))
+end
+
 make_jump_ui_command = function(cur, next, extra)
     -- log(getUIConfigPath(cur))
     local cmd = {
@@ -1179,7 +1238,9 @@ show_extra_ui = function()
     newRow(layout)
     ui.addCheckBox(layout, "extra_multi_account_enable", "启用多账号", false)
     ui.addEditText(layout, "extra_multi_account_choice", "")
-
+    -- 宽度取按钮的自适应高度, 使其为正方形
+    addButton(layout, nil, "+", "multi_account_choice_step(1, 'extra_multi_account_choice')", 48)
+    addButton(layout, nil, "-", "multi_account_choice_step(-1, 'extra_multi_account_choice')", 48)
     newRow(layout)
     ui.addCheckBox(layout, "extra_single_account_login", "启用单号登录", false)
     addTextView(layout, "账户")
