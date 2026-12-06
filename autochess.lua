@@ -84,7 +84,7 @@ local 格子序号 = { { 4, 4 }, { 3, 3 }, { 3, 2 }, { 4, 2 }, { 3, 1 }, { 4, 3 
 -- 近战职业(PIONEER/WARRIOR/TANK/SPECIAL)放近战格,医疗(MEDIC)放医疗格,其余放远程格,部署一律朝右。
 -- 三个同名干员自动合成2星:2星自动落到场上最左上方部署的同名1星位置(其余同名1星撤下),场上没有同名1星时才落待部署区;
 -- 合成后商店自动刷新一次出现"3选1"(卡位右起1-3,暂无标定素材,按readCard同逻辑识别名称),选evaluate最优的一个并部署。
--- 升本只到4本:确认生效但校验可能失效,靠"总共最多尝试3次=最多+3本"兜底;
+-- 升本按回合目标等级表逐本升(第1回合到3本,第2回合起到4本):每升一本等下一级罗马数字出现才算升成,没升成后面回合接着补升;
 -- 刷新费1,回合结束金币清零,每回合一直刷新直到刷新按钮变灰(买不起)把金币花光;或刷新后所有干员都不可买也提前收手。
 local 近战格子 = { { 8, 1 }, { 8, 3 } }
 local 远程格子 = { { 7, 2 }, { 7, 3 }, { 7, 1 }, { 6, 1 }, { 8, 2 } }
@@ -139,15 +139,20 @@ local findNoBadgeTeam = function()
     return nil, nil
 end
 
--- 获取商店等级
+--各回合要升到的商店等级(下标=回合),超出表长的回合沿用末项目标:第1回合到3本,第2回合起到4本。
+--前面回合没升到(点击没生效/金币不足)时,后面回合从当前等级接着往目标补升
+local 回合目标等级 = { 3, 4 }
+
+-- 获取商店等级:升级卡LEVEL图标的罗马数字与几号模板对上就是几本,一个都对不上返回nil。
+--升级卡买不起时会整卡变灰(罗马数字也变灰),同样读不到;当前等级多等一会,回合初卡栏可能还在展开
 local readLevel = function(beginLevel)
     beginLevel = beginLevel or 1
     for levelIndex = beginLevel, 6 do
-        if appear("卫戍协议商店等级列表" .. levelIndex, 0.5) then
+        if appear("卫戍协议商店等级列表" .. levelIndex, levelIndex == beginLevel and 2 or 0.5) then
             return levelIndex
         end
     end
-    return beginLevel
+    return nil
 end
 
 --卡位(右起1-6)边框比色:亮=可购买,灰=已购/买不起,都不是=空槽(现仅用于空槽灰板判定)
@@ -743,13 +748,19 @@ local execute = function(plan, state, data, failedSlots)
     return bought and "progress" or "none"
 end
 
--- 升级商店
+-- 升级商店:对当前等级的升级卡打一对双击(至多+1本),等到下一级的罗马数字出现才算升成;
+--没等到=没确认升成(点击没生效/金币不足),返回false,本回合收手,下一回合开头重新读等级后接着补升
 local upgradeShop = function(currentLevel)
     tap("卫戍协议商店等级列表" .. currentLevel)
     ssleep(.5)
     tap("卫戍协议商店等级列表" .. currentLevel)
     ssleep(.5)
-    return currentLevel + 1
+    if appear("卫戍协议商店等级列表" .. currentLevel + 1, 3) then
+        log("升本到" .. currentLevel + 1 .. "本")
+        return true
+    end
+    log("升本未确认(下一级罗马数字没出现),当前按" .. currentLevel .. "本")
+    return false
 end
 
 --卡位状态签名(徽章金/徽章灰/空槽/背景),用于判定刷新是否生效(徽章颜色稳定,无金光闪烁噪声)
@@ -797,20 +808,25 @@ local refresh = function(state, cardCount, cards)
     return false
 end
 
---模拟一轮商店:升本到 4 本→按优先级买/部署→刷新循环,刷新按钮变灰(金币花光)就收手
+--模拟一轮商店:升本到本回合目标等级→按优先级买/部署→刷新循环,刷新按钮变灰(金币花光)就收手
 autochess.商店购买 = function(state, data, round)
     log(state)
-    state.level = readLevel(state.level) or state.level
-    local cardCount = 商店卡片数量[state.level]
-    log.debug("商店等级: ", state.level, "卡片数量", cardCount)
-    if round == 1 then --后续要写成判断金额再升级更加智能一些
-        upgradeShop(1)
-        state.level = upgradeShop(2)
-    elseif round == 2 then
-        state.level = upgradeShop(3)
-        -- elseif round == 4 then
-        --     state.level = upgradeShop(4)
+    local target = math.min(回合目标等级[math.min(round, #回合目标等级)], #商店卡片数量)
+    if state.level < target then --后续要写成判断金额再升级更加智能一些
+        --只信屏幕上读到的等级:读不到(升级卡买不起变灰/被遮挡)时本回合不升,沿用上次等级,下一回合再试
+        local shown = readLevel(state.level)
+        if shown then
+            if shown ~= state.level then log("本数校准:" .. state.level .. "→" .. shown) end
+            state.level = shown
+            while state.level < target and upgradeShop(state.level) do
+                state.level = state.level + 1
+            end
+        else
+            log("读不到升级卡等级(买不起变灰/被遮挡),本回合不升本")
+        end
     end
+    local cardCount = 商店卡片数量[state.level]
+    log.debug("商店等级: ", state.level, "本回合目标", target, "卡片数量", cardCount)
 
     if not anyFree格子(state) and waitingZoneRecognize() >= waitingZoneLimit then
         log("商店已满载,跳过购买")
