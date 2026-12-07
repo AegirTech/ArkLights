@@ -84,7 +84,7 @@ local 格子序号 = { { 4, 4 }, { 3, 3 }, { 3, 2 }, { 4, 2 }, { 3, 1 }, { 4, 3 
 -- 近战职业(PIONEER/WARRIOR/TANK/SPECIAL)放近战格,医疗(MEDIC)放医疗格,其余放远程格,部署一律朝右。
 -- 三个同名干员自动合成2星:2星自动落到场上最左上方部署的同名1星位置(其余同名1星撤下),场上没有同名1星时才落待部署区;
 -- 合成后商店自动刷新一次出现"3选1"(卡位右起1-3,暂无标定素材,按readCard同逻辑识别名称),选evaluate最优的一个并部署。
--- 升本按回合目标等级表逐本升(第1回合到3本,第2回合起到4本):每升一本等下一级罗马数字出现才算升成,没升成后面回合接着补升;
+-- 升本按回合目标等级表逐本升(第1回合到3本,第2~5回合到4本,第6回合起到5本):读到当前等级的罗马数字再点,点完算升一本,没升到后面回合接着补升;
 -- 刷新费1,回合结束金币清零,每回合一直刷新直到刷新按钮变灰(买不起)把金币花光;或刷新后所有干员都不可买也提前收手。
 local 近战格子 = { { 8, 1 }, { 8, 3 } }
 local 远程格子 = { { 7, 2 }, { 7, 3 }, { 7, 1 }, { 6, 1 }, { 8, 2 } }
@@ -139,16 +139,19 @@ local findNoBadgeTeam = function()
     return nil, nil
 end
 
---各回合要升到的商店等级(下标=回合),超出表长的回合沿用末项目标:第1回合到3本,第2回合起到4本。
+--各回合要升到的商店等级(下标=回合),超出表长的回合沿用末项目标:第1回合到3本,第2~5回合到4本,第6回合起到5本。
 --前面回合没升到(点击没生效/金币不足)时,后面回合从当前等级接着往目标补升
-local 回合目标等级 = { 3, 4 }
+local 回合目标等级 = { 3, 4, 4, 4, 4, 5 }
 
 -- 获取商店等级:升级卡LEVEL图标的罗马数字与几号模板对上就是几本,一个都对不上返回nil。
---升级卡买不起时会整卡变灰(罗马数字也变灰),同样读不到;当前等级多等一会,回合初卡栏可能还在展开
+--先从记录等级往上找(记录落后时校正),都没有再往下找(点了没生效时记录会偏高);升级卡买不起时会整卡变灰,同样读不到
 local readLevel = function(beginLevel)
     beginLevel = beginLevel or 1
-    for levelIndex = beginLevel, 6 do
-        if appear("卫戍协议商店等级列表" .. levelIndex, levelIndex == beginLevel and 2 or 0.5) then
+    local order = { beginLevel }
+    for levelIndex = beginLevel + 1, 6 do order[#order + 1] = levelIndex end
+    for levelIndex = beginLevel - 1, 1, -1 do order[#order + 1] = levelIndex end
+    for index, levelIndex in ipairs(order) do
+        if appear("卫戍协议商店等级列表" .. levelIndex, index == 1 and 2 or 0.5) then
             return levelIndex
         end
     end
@@ -501,9 +504,15 @@ local buyCard = function(card, state)
     tap(clickPos)
     ssleep(.5)
     tap(clickPos)
+    --新卡落架有动画,等到出现新格为止(最多等4秒):第9回合三选一之后紧接着的购买实测要1~3秒才落位
+    --(1~8回合都在1秒内),只查一次会误判失败,买到的卡不入账,之后同名凑三会被漏判
     ssleep(1)
-
-    local landingGrid = waitingZoneNewSlot(beforeSlots)
+    local landingGrid
+    for _ = 1, 7 do
+        landingGrid = waitingZoneNewSlot(beforeSlots)
+        if landingGrid then break end
+        ssleep(.5)
+    end
     if landingGrid then
         waitingZonePut(state, landingGrid, card.name, 1)
         log("购买:" .. card.name .. (card.core and "(核心)" or "") ..
@@ -748,19 +757,19 @@ local execute = function(plan, state, data, failedSlots)
     return bought and "progress" or "none"
 end
 
--- 升级商店:对当前等级的升级卡打一对双击(至多+1本),等到下一级的罗马数字出现才算升成;
---没等到=没确认升成(点击没生效/金币不足),返回false,本回合收手,下一回合开头重新读等级后接着补升
+-- 升级商店:先确认屏幕上是当前等级(罗马数字出现),再对升级卡打一对双击,点完就算升上一本;
+--不靠升完之后识别下一级:升到新等级后若下一级买不起,升级卡会变灰读不到,会误判没升成
 local upgradeShop = function(currentLevel)
-    tap("卫戍协议商店等级列表" .. currentLevel)
-    ssleep(.5)
-    tap("卫戍协议商店等级列表" .. currentLevel)
-    ssleep(.5)
-    if appear("卫戍协议商店等级列表" .. currentLevel + 1, 3) then
-        log("升本到" .. currentLevel + 1 .. "本")
-        return true
+    if not appear("卫戍协议商店等级列表" .. currentLevel, 3) then
+        log("升本取消:当前" .. currentLevel .. "本的罗马数字没出现")
+        return false
     end
-    log("升本未确认(下一级罗马数字没出现),当前按" .. currentLevel .. "本")
-    return false
+    tap("卫戍协议商店等级列表" .. currentLevel)
+    ssleep(.5)
+    tap("卫戍协议商店等级列表" .. currentLevel)
+    ssleep(.5)
+    log("升本到" .. currentLevel + 1 .. "本")
+    return true
 end
 
 --卡位状态签名(徽章金/徽章灰/空槽/背景),用于判定刷新是否生效(徽章颜色稳定,无金光闪烁噪声)
