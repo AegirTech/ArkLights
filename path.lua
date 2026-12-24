@@ -1160,6 +1160,25 @@ path.fallback = {
         disappear("限时幸运签20261101", 10)
         return path.fallback.签到返回()
     end,
+    玲珑心愿 = function()
+        ssleep(.3)
+        for i, p in ipairs(point.玲珑心愿奖励列表) do
+            if not findOne("玲珑心愿") then return end
+            if not findOne("玲珑心愿不可领取列表" .. i) then
+                tap(p)
+                wait(function()
+                    if findOne("获得物资", .9) then
+                        ssleep(.2)
+                        tap("获得物资")
+                        return true
+                    end
+                end, 7, .1)
+                if not appear("玲珑心愿", 5) then return end
+            end
+        end
+        tap("玲珑心愿关闭")
+        disappear("玲珑心愿", 2)
+    end,
     感谢庆典特别招募 = function()
         ssleep(1)
         tap({ 1118, 327 })
@@ -1361,7 +1380,7 @@ path.fallback = {
         -- 基建内返回太快会卡
         local x = appear({
             "感谢庆典特别招募",
-            "活动签到返回20261101", "限时幸运签20261101",
+            "活动签到返回20261101", "限时幸运签20261101", "玲珑心愿",
             "返回确认", "返回确认2", "返回确认3", "活动公告返回",
             "签到返回", "签到返回黄", "活动签到返回",
             "抽签返回", "战略返回", '限时开放许可', "限时幸运签",
@@ -1400,7 +1419,7 @@ path.限时活动 = function(retry)
         tap(p, true)
         appear({
             '感谢庆典特别招募',
-            '活动签到返回20261101', '活动签到返回', '抽签返回', '限时开放许可',
+            '活动签到返回20261101', '玲珑心愿', '活动签到返回', '抽签返回', '限时开放许可',
             "限时幸运签", "月饼", '产业合作洽谈会',
             '红包', "祈愿牌返回", '五周年专享月卡返回',
             "生日设置返回", '国庆签到返回', '感谢庆典返回',
