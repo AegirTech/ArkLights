@@ -286,31 +286,34 @@ local analyzeCard = function(data, slotIndex, failedSlots, skipBuyable)
     return card
 end
 
---待部署区占用快照:1=该站位有干员等待部署;顺带记录实测色便于标定排查
-local waitingZoneRecognize = function()
-    for i = 10, 1, -1 do
-        if findOne("卫戍协议待部署区存在干员列表" .. i, .88) then
-            return i
-        end
+-- 极速模拟第9回合只有拖拽前的待部署区右移半格，拖拽后的棋盘仍用 map2。
+local waitingZoneOccupied = function(state, slot)
+    local key = state.bossRound and "卫戍协议首领待部署区存在干员列表" or "卫戍协议待部署区存在干员列表"
+    return findOne(key .. slot, .88) ~= nil
+end
+
+local waitingZoneRecognize = function(state)
+    for i = #待部署区, 1, -1 do
+        if waitingZoneOccupied(state, i) then return i end
     end
     return 0
 end
 
 --待部署区逐格占用快照:记录1~10每格是否有干员。三合一会在中间腾出空位,新卡不一定落在占用末尾,
 --所以定位新卡要按"哪一格从空变成有"来判,不能只看waitingZoneRecognize的末尾下标
-local waitingZoneSlots = function()
+local waitingZoneSlots = function(state)
     local slots = {}
-    for i = 1, 10 do
-        slots[i] = findOne("卫戍协议待部署区存在干员列表" .. i, .88) ~= nil
+    for i = 1, #待部署区 do
+        slots[i] = waitingZoneOccupied(state, i)
     end
     return slots
 end
 
 --新卡落位:与买卡/拿卡前的快照比,从1往10找第一个新出现的格位
 --(三合一消失的干员腾出的空位,由新卡按"最靠前"补入)
-local waitingZoneNewSlot = function(before)
-    for i = 1, 10 do
-        if not before[i] and findOne("卫戍协议待部署区存在干员列表" .. i, .88) then return i end
+local waitingZoneNewSlot = function(state, before)
+    for i = 1, #待部署区 do
+        if not before[i] and waitingZoneOccupied(state, i) then return i end
     end
 end
 
@@ -447,7 +450,7 @@ local buildPlan = function(cards, state)
     local sim格子 = {}
     for 格子Index = 1, #state.已部署格子 do sim格子[格子Index] = state.已部署格子[格子Index] end
     local sim = { 已部署格子 = sim格子, 已部署格子Kinds = state.已部署格子Kinds }
-    local waitingZoneCount = waitingZoneRecognize()
+    local waitingZoneCount = waitingZoneRecognize(state)
     local candidates = {}
     for _, card in ipairs(cards) do
         if card.buyable then candidates[#candidates + 1] = card end
@@ -493,7 +496,7 @@ local buyCard = function(card, state)
     local slotIndex = card.slot
     local slotPoint = point["卫戍协议商店卡位列表" .. slotIndex]
     local clickPos = { slotPoint[1] + scale(116), scale(930) }
-    local beforeSlots = waitingZoneSlots()
+    local beforeSlots = waitingZoneSlots(state)
     --这张买完就凑满三张同名1星?与addAndMerge合成条件同款算法
     local merging = state and (state.waitingZone1Star[card.name] or 0) + fieldSameCount(state, card.name) >= 2
     log("待部署区1星数量", state.waitingZone1Star[card.name], "场上数量", fieldSameCount(state, card.name), "判断", merging)
@@ -509,7 +512,7 @@ local buyCard = function(card, state)
     ssleep(1)
     local landingGrid
     for _ = 1, 7 do
-        landingGrid = waitingZoneNewSlot(beforeSlots)
+        landingGrid = waitingZoneNewSlot(state, beforeSlots)
         if landingGrid then break end
         ssleep(.5)
     end
@@ -527,24 +530,51 @@ local buyCard = function(card, state)
     end
 end
 
---单次拖拽并验证落位:待部署区该格位变空(拖走了)或剩余可放置数-1;都不可用只能信任
-local deployBought = function(state, from, tile, direction)
-    local direction = direction or "右"
-    local from = from or waitingZoneRecognize()
-
-    log("开始部署第", from, "个干员")
-    swipe_slow(待部署区[from], tile)
-    deploy0(tile, direction)
+--- 等待待部署区归位，确认原格清空后才移除登记。
+local clearWaitingSlot = function(state, slot)
     ssleep(.4)
-    if waitingZoneRecognize() == from - 1 then
-        log.debug("部署成功")
-    elseif findOne("卫戍协议待部署区存在干员列表" .. from) then --应该要写成开关的
-        log.debug("尝试卖掉")
-        swipe_slow(待部署区[from], point["卫戍协议右下角"])
+    if waitingZoneOccupied(state, slot) then
         ssleep(.4)
+        if waitingZoneOccupied(state, slot) then return false end
     end
-    waitingZoneDrop(state, from) --不管拖去部署还是卖掉,这格都空了
-    return true                  --校验不可用只能信任
+    waitingZoneDrop(state, slot)
+    return true
+end
+
+--- 普通购买、三选一和合成共用同一套起点。返回值表示新棋子是否已上场。
+local deployBought = function(state, from, 格子Index)
+    local origin = 待部署区[from]
+    if not origin then
+        log("未找到待部署格，跳过本次部署")
+        return false
+    end
+    if state.bossRound then origin = { origin[1] + scale(60), origin[2] } end
+
+    local tile = state.已部署格子Points[格子Index]
+    log("从待部署格", from, "部署到场上格", 格子Index)
+    swipe_slow(origin, tile)
+    if not appear("卫戍协议选择朝向", 1, .05) then
+        log("未进入朝向选择，保留待部署棋子")
+        return false
+    end
+    deploy0(tile, "右")
+    if not appear("卫戍协议战斗准备就绪", 2, .1) then
+        log("朝向确认后未返回商店，跳过出售")
+        return false
+    end
+    if clearWaitingSlot(state, from) then return true end
+
+    -- 即使本地把目标格记为空，实际换人后旧棋子仍会回到起点。再次上场会把新棋子换回来。
+    log("尝试出售换下的棋子，待部署格", from)
+    swipe_slow(origin, point["卫戍协议右下角"])
+    if clearWaitingSlot(state, from) then
+        log("已售出换下的棋子，待部署格", from)
+    else
+        -- 原格也可能是新干员自带的召唤物。只尝试出售一次，剩余占位不参与同名合成。
+        state.waitingZoneSlots[from] = { unknown = true }
+        log("待部署格仍有占位，不再出售", from)
+    end
+    return true
 end
 
 --买到的干员入待部署区并检查三合一;合成时场上最左上方部署的同名1星原地变2星、其余同名1星撤下,
@@ -605,16 +635,15 @@ end
 local deployStar2 = function(state, card)
     local 格子Index = findFree格子(state, card.格子Kind)
     if not 格子Index then return end
-    local tile = state.已部署格子Points[格子Index]
     ssleep(1) --等合成撤人动画
-    --2星占的是同名1星里最靠前的那格(逐格登记),不能直接取占用末尾;登记格已空/没有登记时退回旧逻辑
+    -- 二星只从合成登记格拖出，占用末尾可能是其他干员。
     local from = waitingZoneSameSlots(state, card.name, 2)[1]
-    if from and not findOne("卫戍协议待部署区存在干员列表" .. from, .88) then
-        log("2星登记格" .. from .. "已空,退回占用末尾")
-        from = nil
+    if from and not waitingZoneOccupied(state, from) then ssleep(.5) end
+    if not from or not waitingZoneOccupied(state, from) then
+        log("未找到2星待部署格，跳过部署:" .. tostring(card.name))
+        return
     end
-    from = from or waitingZoneRecognize()
-    if deployBought(state, from, tile) then
+    if deployBought(state, from, 格子Index) then
         local name = card.name
         state.rank = (state.rank or 0) + 1
         state.已部署格子[格子Index] = {
@@ -646,7 +675,7 @@ local choose = function(state, data)
         local card = pick.card
         local slotPoint = point["卫戍协议商店卡位列表" .. card.slot]
         local clickPos = { slotPoint[1] + scale(116), scale(930) }
-        local beforeSlots = waitingZoneSlots()
+        local beforeSlots = waitingZoneSlots(state)
         tap(clickPos)
         ssleep(.5)
         tap(clickPos)
@@ -658,22 +687,26 @@ local choose = function(state, data)
         local landingGrid
         if not merge then
             for _ = 1, 4 do
-                landingGrid = waitingZoneNewSlot(beforeSlots)
+                landingGrid = waitingZoneNewSlot(state, beforeSlots)
                 if landingGrid then break end
                 ssleep(.5)
             end
-            if landingGrid then waitingZonePut(state, landingGrid, card.name, 1) end
+            if not landingGrid then
+                log("三选一未识别到新增待部署格，跳过部署:" .. tostring(card.name))
+                break
+            end
+            waitingZonePut(state, landingGrid, card.name, 1)
         end
         if merge == "waitingZone" then
             deployStar2(state, card)
-        elseif merge == nil and pick.action == "deploy" and not state.deployBroken then
+        elseif merge == nil and pick.action == "deploy" then
             local 格子Index = pick.格子Index
             local occupied = state.已部署格子[格子Index]
             if occupied and not (pick.overwrite and replaceable(occupied)) then
                 格子Index = findFree格子(state, card.格子Kind) --3选1只放行顶替(非核心一星/弱核心),其余占位重找同类空格
             end
             if 格子Index then
-                if deployBought(state, landingGrid, state.已部署格子Points[格子Index]) then
+                if deployBought(state, landingGrid, 格子Index) then
                     state.rank = (state.rank or 0) + 1
                     state.已部署格子[格子Index] = {
                         name = card.name,
@@ -688,7 +721,6 @@ local choose = function(state, data)
                     if state.waitingZone1Star[card.name] <= 0 then state.waitingZone1Star[card.name] = nil end
                 else
                     log("三选一部署失败:" .. tostring(card.name))
-                    state.deployBroken = true
                 end
             end
         end
@@ -715,24 +747,16 @@ local execute = function(plan, state, data, failedSlots)
                 end
                 choose(state, data)
                 return "progress"
-            elseif pick.action == "deploy" and not state.deployBroken then
+            elseif pick.action == "deploy" then
                 local 格子Index = pick.格子Index
                 local occupied = state.已部署格子[格子Index]
 
-                if occupied then
-                    if pick.overwrite and replaceable(occupied) then
-                        -- 顶替非核心一星/弱核心(3级及以下)：允许直接覆盖，被顶掉的单位去向见下面说明
-                        local old = occupied
-                        -- 例如退回待部署区：
-                        -- state.waitingZone1Star[old.name] = (state.waitingZone1Star[old.name] or 0) + 1
-                    else
-                        -- 核心/2星占位，或合成导致的占位：重找同类空格
-                        格子Index = findFree格子(state, card.格子Kind)
-                    end
+                if occupied and not (pick.overwrite and replaceable(occupied)) then
+                    格子Index = findFree格子(state, card.格子Kind)
                 end
 
                 if 格子Index then
-                    if deployBought(state, landingGrid, state.已部署格子Points[格子Index]) then
+                    if deployBought(state, landingGrid, 格子Index) then
                         state.rank = (state.rank or 0) + 1
                         state.已部署格子[格子Index] = {
                             name = name,
@@ -746,7 +770,6 @@ local execute = function(plan, state, data, failedSlots)
                         if state.waitingZone1Star[name] <= 0 then state.waitingZone1Star[name] = nil end
                     else
                         log("部署失败:" .. tostring(card.name))
-                        state.deployBroken = true
                     end
                 end
             end
@@ -819,6 +842,7 @@ end
 
 --模拟一轮商店:升本到本回合目标等级→按优先级买/部署→刷新循环,刷新按钮变灰(金币花光)就收手
 autochess.商店购买 = function(state, data, round)
+    state.bossRound = round == 9
     log(state)
     local target = math.min(回合目标等级[math.min(round, #回合目标等级)], #商店卡片数量)
     if state.level < target then --后续要写成判断金额再升级更加智能一些
@@ -837,7 +861,7 @@ autochess.商店购买 = function(state, data, round)
     local cardCount = 商店卡片数量[state.level]
     log.debug("商店等级: ", state.level, "本回合目标", target, "卡片数量", cardCount)
 
-    if not anyFree格子(state) and waitingZoneRecognize() >= waitingZoneLimit then
+    if not anyFree格子(state) and waitingZoneRecognize(state) >= waitingZoneLimit then
         log("商店已满载,跳过购买")
         return
     end
@@ -1124,6 +1148,162 @@ autochess.卫戍协议循环 = function()
 end
 
 autochess.卫戍协议通关循环 = function()
+    log("卫戍协议尝试通关循环")
+
+    --购买识别数据:盟约/干员/装备(autochess_data.json),职业(character_type_list.json)并入干员信息,
+    --TRAP/TOKEN是装置召唤物丢弃,池外真干员只留职业;读不到时退化成纯OCR盟约识别
+    --(声明需在goto之前,否则goto relink会跳进局部变量作用域)
+    local data = { operators = {}, items = {}, bonds = {} }
+    local readOk, readRet = pcall(JsonDecode, readFile("autochess_data.json"))
+    if readOk and readRet then
+        data.operators = readRet.operators or {}
+        data.items = readRet.items or {}
+        for _, v in pairs(data.operators) do
+            for bondName in pairs(v.bonds or {}) do data.bonds[bondName] = true end
+        end
+    end
+    readOk, readRet = pcall(JsonDecode, readFile("character_type_list.json"))
+    if readOk and readRet then
+        for opName, prof in pairs(readRet) do
+            if prof ~= "TRAP" and prof ~= "TOKEN" then
+                local info = data.operators[opName]
+                if info then
+                    info.prof = prof
+                else
+                    data.operators[opName] = { prof = prof }
+                end
+            end
+        end
+    end
+
+    local state = { -- state:回合内共享状态
+        level = 1, -- 商店等级
+        refreshCount = 0, -- 刷新次数
+        rank = 0, -- 部署次序
+        已部署格子 = {}, -- 已经部署的格子站位
+        已部署格子Points = {}, -- 各格坐标
+        已部署格子Kinds = {}, -- 各格坐标与类别(近/远/医)
+        waitingZone1Star = {}, -- 待部署区1星
+        waitingZone2Star = {}, -- 待部署区2星
+        waitingZoneSlots = {} -- 待部署区逐格: [格位]={name,star},定位合成后2星的位置
+    }
+    local init格子 = function(points, kind)
+        for _, point in ipairs(points) do
+            state.已部署格子Points[#state.已部署格子Points + 1] = map2[point[1]][point[2]]
+            state.已部署格子Kinds[#state.已部署格子Kinds + 1] = kind
+            state.已部署格子[#state.已部署格子 + 1] = false
+        end
+    end
+    init格子(近战格子, '近战格子')
+    init格子(远程格子, '远程格子')
+    init格子(医疗格子, '医疗格子')
+
+    if not findOne("卫戍协议首页") then
+        autochess.卫戍协议进入()
+    end
+    if not appear("卫戍协议首页", 5) then return end
+    if findOne("卫戍协议放弃模拟") then
+        return autochess.卫戍协议放弃()
+    end
+    if findOne("卫戍协议等级max") then
+        log("卫戍协议等级已满")
+        captureqqimagedeliver("INFO", "卫戍协议等级已满", "卫戍协议等级已满")
+        return true
+    end
+    if not wait(function()
+            if findOne("卫戍协议个人模拟") then return true end
+            tap("卫戍协议个人模拟")
+            ssleep(.1)
+        end, 2) then
+        return false
+    end
+
+    tap("卫戍协议极速模拟")
+    disappear("卫戍协议首页", 3)
+    appear("卫戍协议开始模拟", 3)
+    ssleep(.2)
+    tap("卫戍协议开始模拟")
+    appear("卫戍协议准备就绪", 10)
+    ssleep(.2)
+    tap("卫戍协议准备就绪")
+    disappear("卫戍协议准备就绪", 3)
+    appear("卫戍协议选择分队", 10)
+    ssleep(.4)
+    log("寻找没有角标的分队")
+    local team_x, team_y = findNoBadgeTeam()
+    if not team_x then
+        log("第一页没有找到没有角标的分队")
+        tap("卫戍协议分队滚动条中间")
+        ssleep(.5)
+        team_x, team_y = findNoBadgeTeam()
+        if not team_x then
+            log("第二页没有找到没有角标的分队2")
+        end
+    end
+
+    if team_x and team_y then
+        tap({ team_x, team_y })
+    else
+        tap("卫戍协议选择血最多分队")
+    end
+    ssleep(2)
+    wait(function()
+        tap("卫戍协议准备就绪")
+    end, 5, .8)
+    ssleep(10)
+    appear("卫戍协议战斗准备就绪", 40)
+    log("卫戍协议进入第一回合战斗")
+
+    for roundNo = 1, 9 do
+        if appear("卫戍协议战斗准备就绪", 65) then
+            ssleep(.1)
+            log("第" .. roundNo .. "回合")
+            state.refreshCount = 0
+
+            ssleep(1) --等卡栏展开动画
+            local shopOk, shopErr = pcall(autochess.商店购买, state, data, roundNo)
+            if not shopOk then
+                log("商店购买异常:" .. tostring(shopErr))
+            end
+
+            wait(function()
+                tap("卫戍协议战斗准备就绪")
+                ssleep(.5)
+                if appear("卫戍协议金币清零确定") then
+                    tap("卫戍协议金币清零勾")
+                    ssleep(.1)
+                    tap("卫戍协议金币清零确定")
+                end
+            end, 4, 0.3)
+            ssleep(15)
+        end
+        if findOne("卫戍协议返回主页") then
+            ssleep(.2)
+            tap("卫戍协议结算返回主页")
+            ssleep(1)
+            return true
+        end
+    end
+
+    if wait(function()
+            if findOne("卫戍协议结算返回主页") then
+                ssleep(.2)
+                tap("卫戍协议结算返回主页")
+                ssleep(.5)
+            end
+            if findOne("卫戍协议首页") then return true end
+        end, 120, 1) then
+        return true
+    end
+    log("未等到通关结算页,按中途退出处理")
+    tap("卫戍协议战斗返回")
+    ssleep(.5)
+    tap("卫戍协议金币清零确定")
+    ssleep(8)
+    return autochess.卫戍协议放弃()
+end
+
+autochess.卫戍协议通关循环1 = function()
     log("卫戍协议尝试通关循环")
 
     --购买识别数据:盟约/干员/装备(autochess_data.json),职业(character_type_list.json)并入干员信息,
