@@ -3,6 +3,11 @@ import json
 import os
 import re
 
+if __package__:
+    from .autochess_strategy_data import select_season
+else:
+    from autochess_strategy_data import select_season
+
 # 获取当前脚本所在目录
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -51,19 +56,10 @@ def clean(text):
 
 
 def pick_season(activity_table):
-    """取 activity.AUTOCHESS 下开始时间最新的赛季(当前赛季)"""
-    acts = activity_table.get("activity", {}).get("AUTOCHESS", {})
-    basic = activity_table.get("basicInfo", {})
-    best_id, best_time = None, -1
-    for act_id in acts:
-        start = basic.get(act_id, {}).get("startTime", 0)
-        if start > best_time:
-            best_id, best_time = act_id, start
-    if best_id is None:
+    """商店和离线策略共用选版规则，同一活动可能包含多次换池。"""
+    if not activity_table.get("activity", {}).get("AUTOCHESS"):
         return None, None, None
-    season_data = acts[best_id]
-    version = next(iter(season_data))
-    return best_id, version, season_data[version]
+    return select_season(activity_table, None, None)
 
 
 def main():

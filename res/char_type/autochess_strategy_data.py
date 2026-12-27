@@ -66,7 +66,7 @@ def select_season(activity, activity_id, version):
         )
     versions = seasons[activity_id]
     if not version:
-        info = activity["autoChessData"]["versionInfoDict"]
+        info = activity.get("autoChessData", {}).get("versionInfoDict", {})
         version = max(versions, key=lambda key: (
             info.get(key, {}).get("startTime", 0),
             info.get(key, {}).get("sortId", 0),
@@ -92,12 +92,14 @@ def unit_effect(effect_id, data, memberships):
     if condition not in (None, "character_target_inboard"):
         return None
     zone = "board"
-    if trigger in ("gain", "sell") or "此干员在整备区也生效" in description:
+    if trigger in ("gain", "sell") or "在整备区也生效" in description:
         zone = "any"
     effect = {"sourceId": effect_id, "trigger": trigger, "zone": zone}
 
     if effect_type == "SERVER_ADD_BOND":
         effect.update(kind="stacks", amount=params["count"], targets=effect_targets(params["bond"]))
+    elif effect_type == "SERVER_ADD_BOND_CHESS_ALL" and memberships:
+        effect.update(kind="stacks", amount=params["count"], targets=memberships)
     elif effect_type == "SERVER_ADD_BOND_ACTIVATED_MOST_LAYER":
         effect.update(kind="stacks", amount=params["count"], targetMode="active_highest")
     elif effect_type == "SERVER_GAIN_BOND_LAYER_BY_REFRESH_CNT":
@@ -129,6 +131,9 @@ def unit_effect(effect_id, data, memberships):
         return None
 
     if effect["kind"] == "stacks":
+        # 锏的获得说明还附有独立的战斗触发，只有后者要求盟约已激活。
+        if trigger == "gain":
+            description = description.partition("<战斗中>")[0]
         effect["activeOnly"] = trigger != "gain" or "已激活" in description
         effect["temporary"] = params.get("bond_add_as_tmp") == 1 or "临时层数" in description
     return effect

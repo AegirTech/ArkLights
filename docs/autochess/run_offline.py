@@ -18,12 +18,30 @@ def lua_table(lua, value):
     return value
 
 
+def check_shop(resources, rules):
+    shop = json.loads((resources / "autochess_data.json").read_bytes())
+    professions = json.loads((resources / "character_type_list.json").read_bytes())
+    assert shop["season"] == rules["season"], "商店与策略资源版本不一致"
+    operators = shop["operators"]
+    units = [unit for unit in rules["units"].values() if not unit["elite"]]
+    assert operators.keys() == {unit["name"] for unit in units}, "商店与策略干员池不一致"
+    for unit in units:
+        name = unit["name"]
+        bonds = {rules["bonds"][bid]["name"]: True for bid in unit["bonds"]}
+        assert operators[name]["bonds"] == bonds, f"{name} 的盟约不一致"
+        assert operators[name]["level"] == unit["tier"], f"{name} 的等阶不一致"
+        assert professions.get(name) == unit["prof"], f"{name} 的职业不一致"
+    print(f"OK  {shop['season']} 商店与策略资源一致，共 {len(operators)} 名干员")
+
+
 def main():
     os.chdir(ROOT)
+    resources = ROOT / "res/char_type"
+    rules = json.loads((resources / "autochess_strategy_data.json").read_bytes())
+    check_shop(resources, rules)
     lua = LuaRuntime()
+    lua.execute('package.path = package.path .. ";./extra_mode/?.lua"')
     lua.execute('dofile("docs/autochess/replay.lua")')
-    resource = ROOT / "res/char_type/autochess_strategy_data.json"
-    rules = json.loads(resource.read_text(encoding="utf-8"))
     lua.globals().currentRules = lua_table(lua, rules)
     lua.execute("""
         local strategy = require("autochess_strategy")

@@ -27,9 +27,11 @@ local action, report = strategy.decide(snapshot, rules, {
 
 ## 离线验证
 
-在仓库根目录执行以下命令，检查资源与当前解包表的一致性，并用 Lua 5.4 运行固定局面回放和当前资源联通检查。
+在仓库根目录执行以下命令。换池时先生成商店与策略资源。验证时从 `--check` 开始，检查解包表、商店和策略的版本与干员数据，并用 Lua 5.4 运行回放。脚本从仓库根目录或 `extra_mode/` 加载策略模块。
 
 ```powershell
+python -B res/char_type/autochess_data.py
+python res/char_type/autochess_strategy_data.py
 python res/char_type/autochess_strategy_data.py --check
 uv run --no-project --with lupa==2.8 -- python docs/autochess/run_offline.py
 ```
@@ -37,3 +39,13 @@ uv run --no-project --with lupa==2.8 -- python docs/autochess/run_offline.py
 已有独立 Lua 5.4 解释器时，也可运行 `lua5.4 docs/autochess/replay.lua`。回放用合成局面比较旧购买优先级和新策略，检查第 8 回合的场面补强、两类盟约覆盖、金币预算和首领回合选择。当前输出和生存评分以职业、棋子职责、精锐状态、站位覆盖和已知盟约为代理。获得的装备按确认的数量计入发育分，实际装备效果通过局面输入确认。解包缺少独立模拟的完整商店牌池概率，调度等级暂以棋子档位作为可达性近似。通关率需独立模拟实战数据验证。
 
 换池和规则变更按 [版本更新 Skill](../../.agents/skills/autochess-resource-update/SKILL.md) 处理。
+
+## act3autochess V3_1_1 换池记录
+
+活动表和干员表均取自 [ArknightsGameResource 1ae8d7b](https://github.com/yuanyan3060/ArknightsGameResource/commit/1ae8d7b2eb7cbcddbe46c0fd4354b0fbcdc6f3eb)。同一活动保留了 `V3_1`，两个生成器按版本开始时间和排序号选取新版。
+
+- 商店新增截云、诗怀雅、镜匠，移出矩、乌有。另有 52 名干员的盟约或说明更新。现有 142 名干员、284 个普通和精锐棋子版本，70 件商店装备未变。精准新增截云、折光，移出黑键，共 13 人。
+- 截云是二阶五星狙击，普通和精锐均属炎、精准，三张合成。获得时按调度中心等级的 1 倍或 2 倍增加炎层数。商店已收录普通版说明，离线推演暂不结算 `garrison_35_a/b` 的动态层数。
+- 五个盟约仍按在场 3 人和 6 人分档。炎的元素损伤比例提高至 20%，卡西米尔的附加真实伤害比例降至 55%，萨尔贡的技能期间流沙伤害提高。谢拉格六人档改为每 25 秒施加全场寒冷，按全队生存计分。叙拉古六人档改为隐匿、概率真伤和恐惧，按成员输出与生存计分。
+- 20 个规程的启用盟约、特殊休整、首领回合和已导出的分队规则未变。离线策略未支持的效果 ID 从 178 个减至 176 个，清单见 `coverage.unsupportedEffectIds`。阿戈尔和调和仍未完整计分。
+- 两份资源重复生成一致，14 个策略回放全部通过。另用截云实数据在 1920 和 1280 宽度下回放了极速、独立模拟的购买与部署。

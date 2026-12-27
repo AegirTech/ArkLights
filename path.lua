@@ -6713,7 +6713,7 @@ path.赛季任务 = function()
         if not_use_ocr then
             autochess.卫戍协议循环()
         else
-            autochess.卫戍协议通关循环()
+            autochess.卫戍协议极速模拟通关循环()
         end
     end
     autochess.卫戍协议奖励()
@@ -10523,7 +10523,7 @@ path.卫戍协议 = function()
         if not_use_ocr then
             autochess.卫戍协议循环()
         else
-            autochess.卫戍协议通关循环()
+            autochess.卫戍协议极速模拟通关循环()
         end
     end
     autochess.卫戍协议奖励()

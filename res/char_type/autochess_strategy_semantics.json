@@ -42,13 +42,13 @@
   },
   "kazimierzShip": {
     "sourceId": "bondeffect_kazimierz_2",
-    "sourceFingerprint": "51c066078fca31ebafd0ef1506e2ee91a449b9359707d5fc4bf7459119b850f2",
+    "sourceFingerprint": "8d7dd1404796e4c5548729f28e468738ce1632ab375419f0d94e243e6d648de0",
     "tiers": [{"tags": ["damage"], "scope": "members"}, {"tags": ["damage", "survival"], "scope": "members"}]
   },
   "kjeragShip": {
-    "sourceId": "bondeffect_kjerag_2",
-    "sourceFingerprint": "f061fbdd832a8ae3631628a82728a125dcbbff9c2105580297360692a0e3e0ae",
-    "tiers": [{"tags": ["damage"], "scope": "members"}, {"tags": ["damage", "survival"], "scope": "team"}]
+    "sourceId": "bondeffect_kjerag",
+    "sourceFingerprint": "d050ae3f1849abf07a123c4ef8c6f65550849cb40b4885604f5073b0b312ac2d",
+    "tiers": [{"tags": ["damage"], "scope": "members"}, {"tags": ["survival"], "scope": "team"}]
   },
   "lethaniaShip": {
     "sourceId": "bondeffect_lethania",
@@ -78,13 +78,13 @@
   },
   "sargonShip": {
     "sourceId": "bondeffect_sargon_2",
-    "sourceFingerprint": "81e42dbf4983d6eadba3d8749c160f9c12a6077599db7431ef51c6b6b2640282",
+    "sourceFingerprint": "838b95737b0e1c780d61c236bdc8801a3edfbc9fd7f9a2c174ac20da54f4add8",
     "tiers": [{"tags": ["damage"], "scope": "members"}, {"tags": ["damage", "survival"], "scope": "members"}]
   },
   "siracusaShip": {
-    "sourceId": "bondeffect_siracusa_2",
-    "sourceFingerprint": "1b8e0f29ca8d0cf6112da6eb84b8b699e4997fbe74efae372daace929b5a8125",
-    "tiers": [{"tags": ["damage"], "scope": "members"}, {"tags": ["damage"], "scope": "members"}]
+    "sourceId": "bondeffect_siracusa",
+    "sourceFingerprint": "648629fd528991db94d9daa22492cf4793b0916b9d0bcd26364da421a17bc1fd",
+    "tiers": [{"tags": ["damage"], "scope": "members"}, {"tags": ["damage", "survival"], "scope": "members"}]
   },
   "skillfulShip": {
     "sourceId": "bondeffect_skillful",
@@ -131,7 +131,7 @@
   },
   "yanShip": {
     "sourceId": "bondeffect_yan_2",
-    "sourceFingerprint": "4095708466d21c586e1fd15829b13bee891301c1ef3a89e4e4d25e76d78c6633",
+    "sourceFingerprint": "4afc297472ab9fec68ab4d6c031c8677deee32bfce21b1d6e040e8d67dedfd33",
     "tiers": [{"tags": ["damage"], "scope": "members"}, {"tags": ["damage"], "scope": "members"}]
   }
 }

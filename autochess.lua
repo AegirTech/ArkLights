@@ -52,8 +52,21 @@ local 待部署区 = {
 --装备区箱子卡位1~5:map1 格子[x,y],右到左
 local 装备区 = { [1] = { 8, 5 }, [2] = { 7, 5 }, [3] = { 6, 5 }, [4] = { 5, 5 }, [5] = { 4, 5 }, }
 
---每个商店等级对应的卡位，固定是最左侧装备+剩余位置干员
-local 商店卡片数量 = { 4, 5, 5, 5, 5, 6 }
+--- 目标等级按回合索引，后续回合沿用最后一项。卡片数量按商店等级索引，含最左侧的一张装备。
+local 模拟模式 = {
+    极速模拟 = {
+        首领回合 = { [9] = true },
+        回合目标等级 = { 3, 4, 4, 4, 4, 5 },
+        商店卡片数量 = { 4, 5, 5, 5, 5, 6 },
+    },
+    独立模拟 = {
+        首领回合 = { [14] = true, [15] = true },
+        -- 升至 2～5 本的初始费用分别为 5、8、11、12 金，前期优先留钱买干员。
+        回合目标等级 = { 1, 2, 2, 3, 3, 3, 4, 4, 4, 5 },
+        商店卡片数量 = { 4, 5, 5, 6, 6, 6 },
+        等级点位 = { [4] = "卫戍协议独立模拟商店等级4", [5] = "卫戍协议独立模拟商店等级5" },
+    },
+}
 
 --map 数据是 1080p 基线坐标,point 体系由 convert_coords 全表换算,map1/map2 需自行 scale
 for _, m in ipairs({ map1, map2 }) do
@@ -75,8 +88,8 @@ end
 local 格子序号 = { { 4, 4 }, { 3, 3 }, { 3, 2 }, { 4, 2 }, { 3, 1 }, { 4, 3 }, { 3, 4 }, { 4, 1 }, { 4, 2 } }
 
 
--- ===== 极速模拟商店识别购买/部署 =====
--- 每回合识别卡栏布局(极速L1=4卡/L2-5=5卡/L6=6卡,卡位右起1-6,见 point.卫戍协议商店卡位列表):
+-- ===== 卫戍协议商店识别购买/部署 =====
+-- 每回合按模式和等级选卡栏布局，卡位从右往左编号。
 -- 名称OCR查 autochess_data.json 的盟约、character_type_list.json 的职业,名字对不上时OCR盟约区兜底。
 -- 优先级:核心盟约新名字尽量多买多部署(没部署位才落待部署区攒购买进度) > 重装最多2个 > 近卫补位;
 -- 核心部署格按类型(近/远/医)三级选取:空位 > 顶替非核心 > 该类全是核心且新卡4级以上时,顶替3级及以下等级最低(同级星级低)的核心;
@@ -84,7 +97,7 @@ local 格子序号 = { { 4, 4 }, { 3, 3 }, { 3, 2 }, { 4, 2 }, { 3, 1 }, { 4, 3 
 -- 近战职业(PIONEER/WARRIOR/TANK/SPECIAL)放近战格,医疗(MEDIC)放医疗格,其余放远程格,部署一律朝右。
 -- 三个同名干员自动合成2星:2星自动落到场上最左上方部署的同名1星位置(其余同名1星撤下),场上没有同名1星时才落待部署区;
 -- 合成后商店自动刷新一次出现"3选1"(卡位右起1-3,暂无标定素材,按readCard同逻辑识别名称),选evaluate最优的一个并部署。
--- 升本按回合目标等级表逐本升(第1回合到3本,第2~5回合到4本,第6回合起到5本):读到当前等级的罗马数字再点,点完算升一本,没升到后面回合接着补升;
+-- 升本按各模式的回合目标逐本升，没升到时后续回合接着补升。
 -- 刷新费1,回合结束金币清零,每回合一直刷新直到刷新按钮变灰(买不起)把金币花光;或刷新后所有干员都不可买也提前收手。
 local 近战格子 = { { 8, 1 }, { 8, 3 } }
 local 远程格子 = { { 7, 2 }, { 7, 3 }, { 7, 1 }, { 6, 1 }, { 8, 2 } }
@@ -139,19 +152,20 @@ local findNoBadgeTeam = function()
     return nil, nil
 end
 
---各回合要升到的商店等级(下标=回合),超出表长的回合沿用末项目标:第1回合到3本,第2~5回合到4本,第6回合起到5本。
---前面回合没升到(点击没生效/金币不足)时,后面回合从当前等级接着往目标补升
-local 回合目标等级 = { 3, 4, 4, 4, 4, 5 }
+--- 读等级和点击升级共用同一个点位，独立模拟在 4、5 本时升级卡左移一格。
+local shopLevelKey = function(mode, level)
+    return mode.等级点位 and mode.等级点位[level] or "卫戍协议商店等级列表" .. level
+end
 
 -- 获取商店等级:升级卡LEVEL图标的罗马数字与几号模板对上就是几本,一个都对不上返回nil。
 --先从记录等级往上找(记录落后时校正),都没有再往下找(点了没生效时记录会偏高);升级卡买不起时会整卡变灰,同样读不到
-local readLevel = function(beginLevel)
+local readLevel = function(mode, beginLevel)
     beginLevel = beginLevel or 1
     local order = { beginLevel }
-    for levelIndex = beginLevel + 1, 6 do order[#order + 1] = levelIndex end
+    for levelIndex = beginLevel + 1, #mode.商店卡片数量 do order[#order + 1] = levelIndex end
     for levelIndex = beginLevel - 1, 1, -1 do order[#order + 1] = levelIndex end
     for index, levelIndex in ipairs(order) do
-        if appear("卫戍协议商店等级列表" .. levelIndex, index == 1 and 2 or 0.5) then
+        if appear(shopLevelKey(mode, levelIndex), index == 1 and 2 or 0.5) then
             return levelIndex
         end
     end
@@ -286,7 +300,7 @@ local analyzeCard = function(data, slotIndex, failedSlots, skipBuyable)
     return card
 end
 
--- 极速模拟第9回合只有拖拽前的待部署区右移半格，拖拽后的棋盘仍用 map2。
+-- 首领回合只有拖拽前的待部署区右移半格，拖拽后的棋盘仍用 map2。
 local waitingZoneOccupied = function(state, slot)
     local key = state.bossRound and "卫戍协议首领待部署区存在干员列表" or "卫戍协议待部署区存在干员列表"
     return findOne(key .. slot, .88) ~= nil
@@ -782,14 +796,15 @@ end
 
 -- 升级商店:先确认屏幕上是当前等级(罗马数字出现),再对升级卡打一对双击,点完就算升上一本;
 --不靠升完之后识别下一级:升到新等级后若下一级买不起,升级卡会变灰读不到,会误判没升成
-local upgradeShop = function(currentLevel)
-    if not appear("卫戍协议商店等级列表" .. currentLevel, 3) then
+local upgradeShop = function(mode, currentLevel)
+    local key = shopLevelKey(mode, currentLevel)
+    if not appear(key, 3) then
         log("升本取消:当前" .. currentLevel .. "本的罗马数字没出现")
         return false
     end
-    tap("卫戍协议商店等级列表" .. currentLevel)
+    tap(key)
     ssleep(.5)
-    tap("卫戍协议商店等级列表" .. currentLevel)
+    tap(key)
     ssleep(.5)
     log("升本到" .. currentLevel + 1 .. "本")
     return true
@@ -842,23 +857,25 @@ end
 
 --模拟一轮商店:升本到本回合目标等级→按优先级买/部署→刷新循环,刷新按钮变灰(金币花光)就收手
 autochess.商店购买 = function(state, data, round)
-    state.bossRound = round == 9
+    local mode = 模拟模式[state.mode or "极速模拟"]
+    state.bossRound = mode.首领回合[round] == true
     log(state)
-    local target = math.min(回合目标等级[math.min(round, #回合目标等级)], #商店卡片数量)
+    local targets = mode.回合目标等级
+    local target = math.min(targets[math.min(round, #targets)], #mode.商店卡片数量)
     if state.level < target then --后续要写成判断金额再升级更加智能一些
         --只信屏幕上读到的等级:读不到(升级卡买不起变灰/被遮挡)时本回合不升,沿用上次等级,下一回合再试
-        local shown = readLevel(state.level)
+        local shown = readLevel(mode, state.level)
         if shown then
             if shown ~= state.level then log("本数校准:" .. state.level .. "→" .. shown) end
             state.level = shown
-            while state.level < target and upgradeShop(state.level) do
+            while state.level < target and upgradeShop(mode, state.level) do
                 state.level = state.level + 1
             end
         else
             log("读不到升级卡等级(买不起变灰/被遮挡),本回合不升本")
         end
     end
-    local cardCount = 商店卡片数量[state.level]
+    local cardCount = mode.商店卡片数量[state.level]
     log.debug("商店等级: ", state.level, "本回合目标", target, "卡片数量", cardCount)
 
     if not anyFree格子(state) and waitingZoneRecognize(state) >= waitingZoneLimit then
@@ -1147,8 +1164,8 @@ autochess.卫戍协议循环 = function()
     autochess.卫戍协议放弃()
 end
 
-autochess.卫戍协议通关循环 = function()
-    log("卫戍协议尝试通关循环")
+autochess.卫戍协议极速模拟通关循环 = function()
+    log("卫戍协议极速模拟通关循环")
 
     --购买识别数据:盟约/干员/装备(autochess_data.json),职业(character_type_list.json)并入干员信息,
     --TRAP/TOKEN是装置召唤物丢弃,池外真干员只留职业;读不到时退化成纯OCR盟约识别
@@ -1177,6 +1194,7 @@ autochess.卫戍协议通关循环 = function()
     end
 
     local state = { -- state:回合内共享状态
+        mode = "极速模拟",
         level = 1, -- 商店等级
         refreshCount = 0, -- 刷新次数
         rank = 0, -- 部署次序
@@ -1303,8 +1321,8 @@ autochess.卫戍协议通关循环 = function()
     return autochess.卫戍协议放弃()
 end
 
-autochess.卫戍协议通关循环1 = function()
-    log("卫戍协议尝试通关循环")
+autochess.卫戍协议独立模拟通关循环 = function()
+    log("卫戍协议独立模拟尝试通关循环")
 
     --购买识别数据:盟约/干员/装备(autochess_data.json),职业(character_type_list.json)并入干员信息,
     --TRAP/TOKEN是装置召唤物丢弃,池外真干员只留职业;读不到时退化成纯OCR盟约识别
@@ -1333,6 +1351,7 @@ autochess.卫戍协议通关循环1 = function()
     end
 
     local state = { -- state:回合内共享状态
+        mode = "独立模拟",
         level = 1, -- 商店等级
         refreshCount = 0, -- 刷新次数
         rank = 0, -- 部署次序
@@ -1361,11 +1380,6 @@ autochess.卫戍协议通关循环1 = function()
     if findOne("卫戍协议放弃模拟") then
         return autochess.卫戍协议放弃()
     end
-    if findOne("卫戍协议等级max") then
-        log("卫戍协议等级已满")
-        captureqqimagedeliver("INFO", "卫戍协议等级已满", "卫戍协议等级已满")
-        return true
-    end
     if not wait(function()
             if findOne("卫戍协议个人模拟") then return true end
             tap("卫戍协议个人模拟")
@@ -1374,7 +1388,7 @@ autochess.卫戍协议通关循环1 = function()
         return false
     end
 
-    tap("卫戍协议极速模拟")
+    tap("卫戍协议独立模拟")
     disappear("卫戍协议首页", 3)
     appear("卫戍协议开始模拟", 3)
     ssleep(.2)
@@ -1407,42 +1421,60 @@ autochess.卫戍协议通关循环1 = function()
         tap("卫戍协议准备就绪")
     end, 5, .8)
     ssleep(10)
-    appear("卫戍协议战斗准备就绪", 40)
-    log("卫戍协议进入第一回合战斗")
+    -- 道具补给不占回合。第 14 回合后可能直接结算，也可能进入隐藏关。
+    local function isSettlement()
+        return findOne("卫戍协议结算返回主页") or findOne("卫戍协议返回主页")
+    end
 
-    for roundNo = 1, 9 do
-        if appear("卫戍协议战斗准备就绪", 65) then
-            ssleep(.1)
-            log("第" .. roundNo .. "回合")
-            state.refreshCount = 0
-
-            ssleep(1) --等卡栏展开动画
-            local shopOk, shopErr = pcall(autochess.商店购买, state, data, roundNo)
-            if not shopOk then
-                log("商店购买异常:" .. tostring(shopErr))
-            end
-
-            wait(function()
-                tap("卫戍协议战斗准备就绪")
-                ssleep(.5)
-                if appear("卫戍协议金币清零确定") then
-                    tap("卫戍协议金币清零勾")
-                    ssleep(.1)
-                    tap("卫戍协议金币清零确定")
-                end
-            end, 4, 0.3)
-            ssleep(15)
-        end
-        if findOne("卫戍协议返回主页") then
+    local function waitForPreparation()
+        if isSettlement() then return "结算" end
+        if findOne("卫戍协议首页") then return "首页" end
+        if findOne("卫戍协议道具补给") then
+            log("道具补给")
             ssleep(.2)
-            tap("卫戍协议结算返回主页")
-            ssleep(1)
-            return true
+            for i = 1, 3 do
+                log.debug("第", i, "个道具", ocro("卫戍协议道具补给名称ocr范围列表" .. i))
+            end
+            tap("卫戍协议道具补给选择列表1")
+            ssleep(.5)
+            tap("卫戍协议道具补给确认选择列表1")
+            ssleep(1.5)
+        elseif findOne("卫戍协议战斗准备就绪") then
+            return "准备"
         end
     end
 
+    for roundNo = 1, 15 do
+        local phase = wait(waitForPreparation, 120, .3)
+        if phase == "首页" then return true end
+        if phase == "结算" then break end
+        if phase ~= "准备" then
+            log("未等到第" .. roundNo .. "回合准备，检查结算页")
+            break
+        end
+
+        log("第" .. roundNo .. "回合")
+        state.refreshCount = 0
+        ssleep(1) --等卡栏展开动画
+        local shopOk, shopErr = pcall(autochess.商店购买, state, data, roundNo)
+        if not shopOk then
+            log("商店购买异常:" .. tostring(shopErr))
+        end
+
+        wait(function()
+            tap("卫戍协议战斗准备就绪")
+            ssleep(.5)
+            if appear("卫戍协议金币清零确定") then
+                tap("卫戍协议金币清零勾")
+                ssleep(.1)
+                tap("卫戍协议金币清零确定")
+            end
+        end, 4, 0.3)
+        ssleep(15)
+    end
+
     if wait(function()
-            if findOne("卫戍协议结算返回主页") then
+            if isSettlement() then
                 ssleep(.2)
                 tap("卫戍协议结算返回主页")
                 ssleep(.5)
