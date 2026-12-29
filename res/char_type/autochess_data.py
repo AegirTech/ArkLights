@@ -82,22 +82,27 @@ def main():
         for bid, b in src.items():
             bond_names[bid] = b["name"]
 
-    char_name = {}
-    for cid, c in character_table.items():
-        char_name[cid] = c["name"]
-
     # 商店干员池: chessId→charId(diy 自选位 charId 为空,跳过)
     # level 取最高档,desc 多条时换行合并,bonds 用 {盟约名:true} 表便于 Lua 查成员
     operators = {}
     for chess_id, e in v["charShopChessDatas"].items():
         if e.get("isHidden") or not e.get("charId"):
             continue
-        name = char_name.get(e["charId"])
-        if name is None:
+        character = character_table.get(e["charId"])
+        if not character or not character.get("name"):
             print(f"!! 干员名缺失: {e['charId']}")
             continue
+        # 与 MAA 的 battle_data 一样按 charId 取原始 position，职业不能决定地面或高台。
+        name = character["name"]
+        position = character["position"]
+        if position not in {"MELEE", "RANGED", "ALL", "NONE"}:
+            raise ValueError(f"未知部署位置: {e['charId']} {name} {position}")
         cc = v["charChessDataDict"].get(chess_id, {})
-        entry = operators.setdefault(name, {"level": 0, "star": None, "bonds": {}, "desc": ""})
+        entry = operators.setdefault(name, {
+            "level": 0, "star": None, "position": position, "bonds": {}, "desc": "",
+        })
+        if entry["position"] != position:
+            raise ValueError(f"同名干员部署位置冲突: {name}")
         level = e.get("chessLevel") or 0
         if level > entry["level"]:
             entry["level"] = level
@@ -107,7 +112,7 @@ def main():
         if d and d not in entry["desc"]:
             entry["desc"] = f"{entry['desc']}\n{d}" if entry["desc"] else d
         if entry["star"] is None:
-            rarity = character_table.get(e["charId"], {}).get("rarity")
+            rarity = character.get("rarity")
             entry["star"] = rarity + 1 if rarity is not None else None
 
     # 装备池: itemId→trapChessDataDict→effectInfoDataDict(名称/效果/purchasePrice)
