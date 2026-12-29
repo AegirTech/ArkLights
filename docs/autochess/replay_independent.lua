@@ -11,6 +11,11 @@ file:close()
 local setup, readLevel, analyze, plan, formation, init, maps, itemKinds = assert(loadstring(source .. [[
 return loadIndependentRules, readRegulation, analyzeCard, independentPlan, formation, 初始化部署格子, 独立模拟部署方案, 装备类别
 ]], "@autochess.lua"))()
+local pointFile = assert(io.open("point.lua", "r"))
+local pointSource = pointFile:read("*a")
+pointFile:close()
+local upgrade5 = assert(pointSource:match('卫戍协议独立模拟商店等级5%s*=%s*"([^"]+)"'))
+local upgrade6 = assert(loadstring("return " .. pointSource:match("卫戍协议商店等级列表%s*=%s*(%b{})")))()[6]
 local data = shopData
 local function card(name, star)
     function ocro() return name end
@@ -51,6 +56,17 @@ function ocrex() return { { text = "规程等级 5" }, { text = "AC-SP-1" } } en
 assert(not readLevel())
 setup(data, readLevel())
 assert(not data.activeBonds.灵巧 and not data.activeBonds.奇迹, "规程不确定时按基础盟约规划")
+function ocrex(rect)
+    assert(rect[1] <= 213 and rect[3] >= 337 and rect[3] < 455)
+    return { { text = "规程 等级" }, { text = "5" } }
+end
+assert(readLevel(true) == 5, "首回合从左上角补读规程")
+setup(data, nil, "m06")
+assert(data.activeBonds.奇迹 == 2 and data.activeBonds.灵巧 == 2)
+setup(data, nil, "m01")
+assert(not data.activeBonds.奇迹, "m01 无法证明规程至少为 5")
+setup(data, 4, "m06")
+assert(not data.activeBonds.奇迹, "明确指定的规程优先")
 function ocrex() return { { text = "AC-SP-5" } } end
 setup(data, readLevel())
 assert(pick(state, { "蛇屠箱", "霜叶" }).格子Index == 2)
@@ -435,6 +451,122 @@ local function shop(s, cards, results, round, failDeployment, items)
     return sales, attempts, drags, directions
 end
 
+-- 实图中的五本亮卡、灰卡及六本满级卡。对照正式点表，灰卡不能触发购买。
+do
+    local key = "卫戍协议独立模拟商店等级5"
+    local maxKey = "卫戍协议商店等级列表6"
+    local samples = {
+        ["74|885"] = { "5AEBCE", "A0A0A0", "111916" }, ["92|927"] = { "5AEBCE", "A0A0A0", "0F1715" },
+        ["108|890"] = { "5AEBCE", "A0A0A0", "131B17" }, ["94|892"] = { "0C2420", "363636", "679A90" },
+        ["45|930"] = { "0A2C28", "39393A", "0F1916" }, ["134|930"] = { "0C231F", "343434", "1A2B28" },
+        ["59|885"] = { "0E302A", "3B3B3B", "679A90" }, ["121|925"] = { "0D2420", "363637", "679A90" },
+        ["43|928"] = { "10302C", "3F3F3F", "0F1916" }, ["100|885"] = { "0C2420", "353535", "679A90" },
+        ["121|923"] = { "0D2421", "383838", "679A90" }, ["71|885"] = { "5AEBCE", "A0A0A0", "121A17" },
+    }
+    local function replayUpgrade(s, round, frame, success, expectedTaps, expectedLevel)
+        local taps = 0
+        mockBench(1920, round >= 14, function() return false end)
+        function findOne(name) if name == "卫戍协议刷新按钮灰" then return true end end
+        function findOneStr() end
+        function appear(name)
+            local pattern = name == key and upgrade5 or name == maxKey and upgrade6
+            if not pattern then return end
+            for xy, color in pattern:gmatch("(%d+|%d+)|(%x+)") do
+                local pixel = assert(samples[xy], xy)[frame]
+                for i = 1, 5, 2 do
+                    if math.abs(tonumber(pixel:sub(i, i + 1), 16) - tonumber(color:sub(i, i + 1), 16)) > 12 then return end
+                end
+            end
+            return name
+        end
+        function tap(name)
+            if name == "卫戍协议刷新按钮" then return end
+            assert(name == key and frame == 1, "只能点击可升级的五本卡")
+            taps = taps + 1
+            if taps == 2 and success then frame = 3 end
+        end
+        autochess.商店购买(s, data, round)
+        assert(taps == expectedTaps and s.level == expectedLevel, "第" .. round .. "回合升六本或确认失败")
+    end
+    local s = board({}, {}, 5)
+    replayUpgrade(s, 12, 1, true, 0, 5)
+    replayUpgrade(s, 13, 1, true, 2, 6)
+    replayUpgrade(s, 14, 3, true, 0, 6)
+    s = board({}, {}, 5)
+    replayUpgrade(s, 13, 2, false, 0, 5)
+    replayUpgrade(s, 14, 1, false, 2, 5)
+    replayUpgrade(s, 15, 1, true, 2, 6)
+    replayUpgrade(board({}, {}, 5), 13, 3, true, 0, 6)
+    print("OK  独立模拟第十三回合升六本，灰卡不点，未升成在首领及隐藏回合重试，满级不重复点击")
+end
+
+-- m06 第 8、12 回合出现过多次 Miss.Christine。能凑三张就合成，升档时保住必要的奥术人数。
+do
+    local name = "Miss.Christine"
+    local s = board({ "摆渡人", "泡泡", "真理", "空弦", "承曦格雷伊", name, "旅骨", "褐果" },
+        { "夏栎", "凯瑟琳", "承曦格雷伊", "旅骨", "星源" }, 3, maps.m06)
+    s.purchases[name] = 2
+    assert(not pick(s, { name }), "售出过一张且无法再买齐时不多占整备格")
+    s.purchases[name] = 1
+    assert(not pick(s, { name }, false, 9), "只为合成留副本时不能占最后一格")
+    s.已部署格子[2].star, s.已部署格子[8].star = 2, 2
+    shop(s, { "蓝毒", "凯瑟琳", "伊桑", name }, { { name = name } }, 8)
+    assert(s.waitingZone1Star[name] == 1 and s.已部署格子[6].star == 1)
+    shop(s, { "哈洛德", "哈洛德", "青枳", name }, {
+        { name = name, consume = 6, options = { "远牙", "野鬃", "角峰" } }, { name = "角峰" },
+    }, 8)
+    assert(s.purchases[name] == 3 and s.已部署格子[6].star == 2 and not s.waitingZone1Star[name])
+    assert(not pick(s, { name }), "合成后不再追第四张")
+    s = board({ "棘刺", "泡泡", "真理", "空弦", "承曦格雷伊", name, "霍尔海雅", "华法琳" },
+        { "星源", "星源", "凯瑟琳", "真理" }, 5, maps.m06)
+    assert(not pick(s, { "涤火杰西卡" }), "规程 5 也不为双坚守降本换下棘刺")
+    assert(pick(s, { "溯光星源" }).格子Index == 6, "同档奥术优先保留已有对子的真理")
+    assert(pick(s, { "黑键" }).格子Index == 6, "有四名奥术时可用高本输出替换低本单盟约")
+    s.已部署格子[1] = card("涤火杰西卡")
+    assert(not pick(s, { "黑键" }), "不能为升档拆三人奥术")
+    shop(s, { "维娜·维多利亚" }, { { name = "维娜·维多利亚" } }, 12)
+    local counts = formation(s, data).counts
+    assert(counts.远见 == 2 and counts.奇迹 == 2 and s.waitingZone1Star["维娜·维多利亚"] == 1)
+    assert(not pick(s, { "吉星" }), "星源与维娜已经凑齐奇迹")
+    print("OK  m06 Miss.Christine 预留合成与高本升档，远见和奇迹分别凑两人")
+end
+
+-- 低本对子可来自场上、整备区或同一批可买的卡。只延后付费购买第三张。
+do
+    local s = board({ "拜松", "角峰" }, {}, 2)
+    shop(s, { "艾丝黛尔", "艾丝黛尔", "野鬃", "艾丝黛尔" }, {
+        { name = "艾丝黛尔" }, { name = "艾丝黛尔" },
+    }, 4)
+    assert(s.waitingZone1Star.艾丝黛尔 == 2 and not s.purchases.野鬃 and not pick(s, { "艾丝黛尔" }))
+    s.level = 3
+    shop(s, { "艾丝黛尔" }, {
+        { name = "艾丝黛尔", consume = 2, options = { "灰喉", "远牙", "野鬃" } }, { name = "灰喉" },
+    }, 6)
+    assert(s.waitingZone2Star.艾丝黛尔 == 1 and s.已部署格子[3].name == "灰喉" and s.purchases.艾丝黛尔 == 3)
+    s = board({ "杰克" }, {}, 1)
+    shop(s, { "杰克" }, { { name = "杰克" } }, 1)
+    assert(not pick(s, { "杰克" }) and pick(s, { "杰克" }, true).reason == "合成精锐")
+    -- 第三张仍是金卡。冻结后本回合不能再点击刷新或购买。
+    local freezes = 0
+    function findOne(key) if key == "卫戍协议可冻结" then return true end end
+    function findOneStr(key) if key == "11|0|7C5201" then return true end end
+    function ocro() return "杰克" end
+    function tap(key) assert(key == "卫戍协议冻结按钮") freezes = freezes + 1 end
+    autochess.商店购买(s, data, 2)
+    autochess.商店购买(s, data, 2)
+    assert(freezes == 1 and s.冻结回合 == 2)
+    s.level = 2
+    assert(pick(s, { "杰克" }).reason == "合成精锐", "一本成对，二本即可合成")
+    assert(pick(board({ "星极" }, {}, 2), { "星极" }).reason == "合成精锐")
+    s = board({ "拜松", "角峰" }, { "杰克" }, 2)
+    assert(pick(s, { "杰克" }).action == "waitingZone")
+    assert(not pick(s, { "杰克" }, false, 9) and not pick(s, { "艾丝黛尔", "艾丝黛尔" }, false, 8))
+    assert(not pick(s, { "野鬃", "野鬃", "远牙", "远牙" }) and not pick(s, { "艾丝黛尔" }))
+    s.level = 3
+    assert(not pick(s, { "杰克", "艾丝黛尔", "艾丝黛尔" }), "三本起不再新买普通整备区对子")
+    print("OK  一二本预留对子，升本后合成，保留周转格，免费奖励和星极不延后")
+end
+
 -- 只有上场的灵巧可以激活副核心。奥术可以独立补到三人。
 do
     local s = board({ "棘刺", "帕拉斯" }, { [4] = "真理" })
@@ -564,7 +696,8 @@ setup(data, 1)
 state = board({ "蛇屠箱", "角峰", "艾雅法拉", "真理", "雪猎", "承曦格雷伊", "折光", "哈洛德" },
     { "承曦格雷伊", "星源", "复奏", "蛇屠箱", "历阵锐枪芬", "夏栎" }, 4, maps.m10)
 state.已部署格子[5].star = 2
-shop(state, { "赫拉格", "艾雅法拉", "远牙", "烈夏", "铸铁" }, {}, 10)
+shop(state, { "赫拉格", "艾雅法拉", "远牙", "烈夏", "铸铁" }, { { name = "艾雅法拉" } }, 10)
+assert(state.waitingZone1Star.艾雅法拉 == 1, "场上奥术可留第二张")
 assert(state.已部署格子[6].name == "承曦格雷伊" and not state.purchases.远牙)
 
 -- m10 第 14 回合。星源合成在第 2 格，奖励落到腾出的第 4 格，原逻辑默认选了第一张魔王。
@@ -759,7 +892,38 @@ assert(state.已部署格子[2].name == "镜匠" and not state.purchases.青枳 
 assert(state.已部署格子[3].name == "空弦" and formation(state, data).counts.远见 == 2)
 print("OK  m03 第七回合不买青枳或野鬃，保留镜匠，空弦与整备区历阵锐枪芬凑远见")
 
--- m12 第 8 回合实测卡序。未识别规程时按基础盟约规划。
+-- m06 第 10 回合。霍尔海雅上场后奥术有四人，不能为了双坚守把五本棘刺换回低本。
+do
+    local s = board({ "摆渡人", "泡泡", "真理", "空弦", "承曦格雷伊", "Miss.Christine", "旅骨", "褐果" },
+        { "夏栎", "凯瑟琳", "承曦格雷伊", "旅骨", "星源", "摆渡人" }, 4, maps.m06)
+    s.已部署格子[2].star, s.已部署格子[8].star = 2, 2
+    shop(s, { "承曦格雷伊" }, {
+        { name = "承曦格雷伊", consume = 3, options = { "Mon3tr", "溯光星源", "棘刺" } }, { name = "棘刺" },
+    }, 10)
+    assert(s.已部署格子[1].name == "棘刺" and formation(s, data).arcane == 3 and not s.purchases.棘刺)
+    local offers = { "罗比菈塔", "奥尔佳", "星源", "伊桑", "霍尔海雅" }
+    setup(data, nil, "m06")
+    local agility = pick(s, offers)
+    assert(agility.card.name == "奥尔佳" and agility.格子Index == 2, "补识别出灵巧时保留棘刺，换另一前排")
+    -- 再按原日志未开放灵巧的状态，复现霍尔海雅上场后遇到涤火杰西卡。
+    setup(data, 1)
+    shop(s, offers, { { name = "霍尔海雅" }, { name = "星源" } }, 10)
+    local team = formation(s, data)
+    assert(s.已部署格子[7].name == "霍尔海雅" and team.counts.奥术 == 4 and team.arcane == 3 and team.guards == 1)
+    local sold, _, drags = shop(s, { "莎草", "玛恩纳", "森蚺", "乌啾", "涤火杰西卡" }, {}, 10)
+    assert(sold == 0 and drags == 0 and s.已部署格子[1].name == "棘刺")
+    for _, name in ipairs({ "角峰", "蛇屠箱", "车尔尼", "涤火杰西卡" }) do
+        assert(not pick(s, { name }) and not pick(s, { name }, true), "不为双坚守降本换上" .. name)
+    end
+    for _, name in ipairs({ "塞雷娅", "机械师" }) do
+        assert(pick(s, { name }).格子Index == 1, "同本或更高本仍可补坚守：" .. name)
+    end
+    assert(not pick(board({ "赫拉格", "泡泡" }), { "车尔尼" }), "四本前排也不为坚守降本")
+    assert(pick(board({ "斯卡蒂", "泡泡" }), { "角峰" }).格子Index == 1, "低本过渡位仍可优先凑双坚守")
+    print("OK  m06 第十回合棘刺补三人奥术，四人奥术后不为双坚守降本")
+end
+
+-- m12 第 8 回合原始实测卡序，当时按基础盟约规划。
 state = board({ "蛇屠箱", "摆渡人", "灰喉", "蓝毒", "旅骨", "承曦格雷伊", "卡达", "莎草" }, { "摆渡人" }, 4, maps.m12)
 local sales = shop(state, { "归溟幽灵鲨", "空弦", "伊桑", "涤火杰西卡", "锡人" }, {
     { name = "空弦" },

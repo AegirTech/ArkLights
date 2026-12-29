@@ -31,7 +31,11 @@ local plans, grid, identify, speed, scan, scanItems = assert(loadstring(source .
 return 独立模拟部署方案, map2, 识别独立地图, 极速模拟部署方案, 整备区快照, 装备区快照
 ]], "@autochess.lua"))()
 log = setmetatable({ debug = function() end }, { __call = function() end })
-function readFile() return {} end
+function readFile(name)
+    if name == "autochess_strategy_data.json" then return strategyData end
+    if name == "autochess_data.json" then return { season = strategyData.season } end
+    return {}
+end
 function JsonDecode(data) return data end
 function ssleep() end
 function disappear() end
@@ -91,12 +95,16 @@ local function checkPlan(id, plan)
     return slots
 end
 
-local function replay(id, fail)
+local function replay(id, fail, explicitLevel, boardLabel)
     local plan = plans[id]
     assert(plan.远程备选, id)
     local slots = checkPlan(id, plan)
     local home, ready, locked = true, false, false
     local shots, rounds, started = 0, 0, 0
+    function ocrex(rect)
+        if ready and boardLabel and rect[3] < 455 then return { { text = boardLabel } } end
+        return {}
+    end
     function tap(key)
         if key == "卫戍协议独立模拟" then home = false end
         if key == "卫戍协议战斗准备就绪" then started = started + 1 end
@@ -118,7 +126,10 @@ local function replay(id, fail)
         return samples:find(sample, 1, true) and samples:sub(1, #sample) ~= sample and 1 or 0
     end
     local marker = {}
-    function autochess.商店购买(state, _, round)
+    function autochess.商店购买(state, data, round)
+        local advanced = id ~= "m01" or boardLabel == "规程等级5"
+        if explicitLevel then advanced = explicitLevel >= 5 end
+        assert((data.activeBonds.奇迹 == 2) == advanced and (data.activeBonds.灵巧 == 2) == advanced)
         -- 主循环用 pcall 捕获商店异常，断言都通过后才计入成功回合。
         assert(not locked and state.mapId == id and rounds + 1 == round)
         assert(#state.已部署格子 == 8 and #state.已部署格子Kinds == 8 and #state.已部署格子Points == 8)
@@ -141,7 +152,7 @@ local function replay(id, fail)
         state.召唤物格子[1].已占用 = true
         state.已部署格子[1], rounds = marker, round
     end
-    local result = autochess.卫戍协议独立模拟通关循环(5)
+    local result = autochess.卫戍协议独立模拟通关循环(explicitLevel)
     assert(not locked)
     if fail then
         assert(result == false and rounds == 0 and started == 0 and shots == 3)
@@ -153,6 +164,10 @@ checkPlan("m01", speed)
 for id in pairs(terrain) do replay(id) end
 for id in pairs(plans) do assert(terrain[id], id) end
 replay("m01", true)
+replay("m01", false, nil, "规程等级5")
+replay("m01", false, 4, "规程等级5")
+replay("m01", false, 5, "规程等级4")
+print("OK  首回合读取规程等级、未识别时按地图判断开放盟约、显式规程优先")
 print("OK  极速与独立模拟共 22 个召唤物格、八主一备的坐标与朝向、首回合重试、歧义停手和跨回合保留")
 
 -- 可选截图回放使用实图像素，覆盖模拟商店提供的颜色。
