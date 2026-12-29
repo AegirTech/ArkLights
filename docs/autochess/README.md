@@ -1,5 +1,7 @@
 # 卫戍协议独立模拟策略
 
+> 本目录的 Lua 和 Python 脚本仅在本地保留。新克隆的仓库不包含离线回放、测试数据或模拟器采图脚本。运行主脚本和生成赛季资源都不依赖这些测试文件。
+
 ## 主脚本
 
 根目录的 `autochess.lua` 使用当前赛季商店和策略数据，在每次普通购买或免费三选一前重新比较候选阵容。购买、刷新、升本和拖动仍由原商店流程执行。极速模拟沿用原有批量选人策略。
@@ -109,7 +111,9 @@ local action, report = strategy.decide(snapshot, rules, {
 
 ## 离线验证
 
-在仓库根目录执行以下命令。换池时先生成商店与策略资源。验证时从 `--check` 开始，检查解包表、商店和策略的版本与干员数据，并用 Lua 5.4 运行回放。脚本从仓库根目录或 `extra_mode/` 加载策略模块。
+在仓库根目录执行。换池时用前两条命令分别生成商店和策略资源。`autochess_data.py` 复用 `autochess_strategy_data.py` 的赛季选择逻辑。策略生成器读取 `autochess_strategy_semantics.json` 补充盟约规则。Lazy-IDE 只打包两份生成结果 `autochess_data.json` 和 `autochess_strategy_data.json`。
+
+只校验现有策略资源时，执行第三条带 `--check` 的命令即可。最后一条命令需要本地回放脚本和离线策略模块，会额外核对商店和策略的版本与干员数据。
 
 ```powershell
 python -B res/char_type/autochess_data.py

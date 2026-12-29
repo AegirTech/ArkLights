@@ -32,3 +32,8 @@ localConfig.py
 oper.ps1
 oper.bat
 .vscode/*
+__pycache__/
+
+# 卫戍协议本地回放、测试数据和首回合采图脚本
+/docs/autochess/*.lua
+/docs/autochess/*.py
