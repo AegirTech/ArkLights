@@ -24,7 +24,10 @@
     "roguelike/sami.lua",
     "roguelike/sui.lua",
     "roguelike/black.lua",
-    "sss.lua"
+    "sss.lua",
+    "extra_mode/autochess_strategy.lua",
+    "extra_mode/autochess_transitions.lua",
+    "extra_mode/autochess_bonds.lua"
   ],
   "ui": [
     "main.ui"
@@ -34,6 +37,7 @@
     "res/char_type/character_type_list.json",
     "res/char_type/equip_table.json",
     "res/char_type/autochess_data.json",
+    "res/char_type/autochess_strategy_data.json",
     "res/ui/info.png",
     "res/ui/setting.png",
     "res/ui/title.png"

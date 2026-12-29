@@ -21,6 +21,9 @@ def lua_table(lua, value):
 
 
 def check_shop(resources, rules):
+    packaged = json.loads((ROOT / ".lazyide.build.json").read_bytes())["lr_resource"]
+    for name in ("autochess_data.json", "autochess_strategy_data.json", "character_type_list.json"):
+        assert f"res/char_type/{name}" in packaged, f"Lazy-IDE 打包清单缺少 {name}"
     shop = json.loads((resources / "autochess_data.json").read_bytes())
     professions = json.loads((resources / "character_type_list.json").read_bytes())
     assert shop["season"] == rules["season"], "商店与策略资源版本不一致"
@@ -37,7 +40,7 @@ def check_shop(resources, rules):
     return shop, professions
 
 
-def replay_map_images(lua, identify, directory):
+def replay_map_images(lua, identify, check_empty, directory):
     """用已核对地图编号的本地截图回放判图，普通回放无需图片或 Pillow。"""
     from PIL import Image
 
@@ -53,6 +56,9 @@ def replay_map_images(lua, identify, directory):
         return int(all(abs(a - b) <= 255 * (1 - confidence)
                        for a, b in zip(image.getpixel((x, y)), target)))
 
+    def pixel(x, y):
+        return bytes(image.getpixel((x, y))).hex()
+
     lua.globals().cmpColorEx = compare
     count = 0
     for expected, record in maps.items():
@@ -62,10 +68,12 @@ def replay_map_images(lua, identify, directory):
                     image = original.resize(size).convert("RGB")
                     actual = identify()
                     assert actual == expected, (file, size, expected, actual)
+                    occupied = check_empty(image.width, pixel)
+                    assert occupied is None, (file, size, expected, "首回合整备区或装备区误判", occupied)
                     count += 1
     image = Image.new("RGB", (1920, 1080))
     assert identify() is None, "黑屏不能命中地图"
-    print(f"OK  {len(maps)} 张地图，1080p 和 720p 共 {count} 次截图识别")
+    print(f"OK  {len(maps)} 张地图，1080p 和 720p 共 {count} 次判图、整备区和装备区空位检查")
 
 
 def replay_shop(shop, professions, rules, map_images):
@@ -76,9 +84,9 @@ def replay_shop(shop, professions, rules, map_images):
     lua.globals().shopData = lua_table(lua, shop)
     lua.globals().strategyData = lua_table(lua, rules)
     lua.execute('dofile("docs/autochess/replay_independent.lua")')
-    identify = lua.execute('return dofile("docs/autochess/replay_maps.lua")')
+    identify, check_empty = lua.execute('return dofile("docs/autochess/replay_maps.lua")')
     if map_images:
-        replay_map_images(lua, identify, map_images)
+        replay_map_images(lua, identify, check_empty, map_images)
 
 
 def main():
