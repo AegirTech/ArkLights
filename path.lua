@@ -1015,6 +1015,16 @@ path.fallback = {
         tap("确定抽取")
         return path.fallback.签到返回()
     end,
+    跨年纪念签到2027 = function()
+        ssleep(.5)
+        log('find 跨年纪念签到2027')
+        for _, pos in ipairs(point.跨年纪念签到点击列表) do
+            if not findOne("跨年纪念签到2027") then break end
+            tap(pos)
+            ssleep(.1)
+        end
+        return path.fallback.签到返回()
+    end,
     签到活动玲珑心愿界面标识 = function()
         tap("玲珑心愿领取一")
         tap("玲珑心愿领取二")
@@ -1365,7 +1375,7 @@ path.fallback = {
     返回 = function()
         -- 基建内返回太快会卡
         local x = appear({
-            "签到活动玲珑心愿界面标识", "感谢庆典特别招募",
+            "跨年纪念签到2027", "签到活动玲珑心愿界面标识", "感谢庆典特别招募",
             "活动签到返回20261101", "限时幸运签20261101",
             "返回确认", "返回确认2", "返回确认3", "活动公告返回",
             "签到返回", "签到返回黄", "活动签到返回",
@@ -1403,8 +1413,8 @@ path.限时活动 = function(retry)
     })
     if p then
         tap(p, true)
-        appear({
-            '签到活动玲珑心愿界面标识', '感谢庆典特别招募',
+        local activity = appear({
+            '跨年纪念签到2027', '签到活动玲珑心愿界面标识', '感谢庆典特别招募',
             '活动签到返回20261101', '活动签到返回', '抽签返回', '限时开放许可',
             "限时幸运签", "月饼", '产业合作洽谈会',
             '红包', "祈愿牌返回", '五周年专享月卡返回',
@@ -1415,7 +1425,9 @@ path.限时活动 = function(retry)
             --'小马宝莉签到领取',
             '夏日嘉年华赠送活动一20260801', '夏日嘉年华赠送活动二20260801',
         })
-        if findOne('红包') then
+        if activity == '跨年纪念签到2027' then
+            path.fallback.跨年纪念签到2027()
+        elseif findOne('红包') then
             wait(function()
                 if not findOne("红包") then return true end
                 tap("红包")
