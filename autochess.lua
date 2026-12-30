@@ -62,7 +62,7 @@ local 模拟模式 = {
     独立模拟 = {
         首领回合 = { [14] = true, [15] = true },
         -- 升至 2～5 本的初始费用分别为 5、8、11、12 金，前期优先留钱买干员。
-        回合目标等级 = { 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5 },
+        回合目标等级 = { 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6 },
         商店卡片数量 = { 4, 5, 5, 6, 6, 6 },
         等级点位 = { [4] = "卫戍协议独立模拟商店等级4", [5] = "卫戍协议独立模拟商店等级5" },
     },
@@ -146,14 +146,14 @@ local 独立模拟首领部署方案 = {
         召唤物 = { { 9, 4 }, { 6, 2 } },
     },
     m04 = { -- 两个源石格留给最后两个远程位，第 5～9 列只剩一格给召唤物。
-        近战 = { { 8, 4 }, { 8, 2 } },
-        医疗 = { 5, 3 },
+        近战 = { { 8, 3 }, { 8, 2 } },
+        医疗 = { 6, 2 },
         远程 = {
-            { 8, 3, 盟约 = "精准" }, { 7, 3 },
-            { 7, 2, 盟约 = "精准" }, { 6, 3, 干员 = "空弦", 盟约 = "精准" }, { 6, 2 },
+            { 6, 3, 干员 = "空弦", 盟约 = "精准" }, { 7, 3 },
+            { 5, 3, 盟约 = "精准" }, { 7, 2, 盟约 = "精准" }, { 5, 2 },
         },
-        远程备选 = { 5, 2 },
-        召唤物 = { { 9, 4 }, { 4, 3 } },
+        远程备选 = { 4, 3 },
+        召唤物 = { { 9, 4 }, { 8, 4 } },
     },
     m05 = { -- 两路从右下汇合，沿第 7 列向上走。
         近战 = { { 7, 4 }, { 8, 4 } },
@@ -327,10 +327,20 @@ local function 部署点和朝向(xy)
     return map2[xy[1]][xy[2]], xy.朝向 or "右"
 end
 
+-- 独立模拟首领回合的静止棋盘右移半格。透视使各行宽度不同，map1 已按分辨率缩放。
+local function 场上拖动起点(state, xy)
+    local x, y = xy[1], xy[2]
+    local origin = map1[x][y]
+    if state.mode ~= "独立模拟" or not state.bossRound then return origin end
+    local neighbor = (map1[x + 1] or map1[x - 1])[y]
+    local half = math.floor(math.abs(neighbor[1] - origin[1]) / 2 + .5)
+    return { origin[1] + half, origin[2] }
+end
+
 local function 更新部署坐标(state, index, xy)
     state.已部署格子坐标[index] = xy
     state.已部署格子Points[index], state.已部署格子朝向[index] = 部署点和朝向(xy)
-    state.场上拖动起点[index] = map1[xy[1]][xy[2]]
+    state.场上拖动起点[index] = 场上拖动起点(state, xy)
 end
 
 local function 添加部署格子(state, xy, kind)
@@ -522,6 +532,7 @@ local 卫戍协议干员ocr校正 = function(name)
         ["委"] = "黍",
         ["铜"] = "锏",
         ["势"] = "芬",
+        ["鱼"] = "幽灵鲨",
         ["纯烟艾雅法拉"] = "纯烬艾雅法拉",
         ["纯艾雅法拉"] = "纯烬艾雅法拉",
         ["缄默德克萨斯"] = "缄默德克萨斯",
@@ -675,12 +686,56 @@ local function 装备区快照(state, slot)
     return 同帧读取(读取格位, state, "卫戍协议装备区角标列表", #装备区, slot)
 end
 
---- 合成后可能腾出中间格，从右往左找本次由空变为占用的格子。
-local function waitingZoneNewSlot(state, before)
-    local after = 整备区快照(state)
+-- 一次只获得一名干员时，恰好新增两格且没有旧格消失，编号较大的格子是附赠召唤物。
+-- 按实际空格比较，允许两个新增格之间已有干员。
+local function 单张新增格(before, after)
+    local first, second, ambiguous
     for i = 1, #整备区 do
-        if not before[i] and after[i] then return i end
+        if before[i] and not after[i] then
+            ambiguous = true
+        elseif not before[i] and after[i] then
+            if not first then
+                first = i
+            elseif not second then
+                second = i
+            else
+                ambiguous = true
+            end
+        end
     end
+    if ambiguous then return first end
+    return first, second
+end
+
+local function 登记附赠召唤物(state, slot, owner, first)
+    if not slot or state.waitingZoneSlots[slot] then return end
+    state.waitingZoneSlots[slot] = { unknown = true, 召唤物 = true, 待部署 = true }
+    log("识别附赠召唤物", owner, "干员整备格", first, "召唤物整备格", slot)
+end
+
+--- 合成和极速模拟沿用首个新增格。单张落位再看一帧，兼容两个角标先后亮起。
+local function waitingZoneNewSlot(state, before, single)
+    local after = 整备区快照(state)
+    if state.mode ~= "独立模拟" or not single then
+        for i = 1, #整备区 do
+            if not before[i] and after[i] then return i end
+        end
+        return
+    end
+    local first, second = 单张新增格(before, after)
+    if not first then return end
+    ssleep(.25)
+    local landing, summon = 单张新增格(before, 整备区快照(state))
+    if summon and (landing ~= first or summon ~= second) then
+        -- 第二格刚出现，确认两个落点稳定后才把后格当作召唤物拖出。
+        ssleep(.15)
+        local confirmed, extra = 单张新增格(before, 整备区快照(state))
+        if confirmed ~= landing or extra ~= summon then return confirmed end
+    end
+    if summon and not state.waitingZoneSlots[landing] then
+        登记附赠召唤物(state, summon, single.name, landing)
+    end
+    return landing
 end
 
 --整备区逐格登记:探针只能看出"有没有人",合成时要定位2星占哪一格,就得记下每张卡落在哪格。
@@ -919,12 +974,13 @@ local evaluate = function(card, state, waitingZoneCount)
 end
 
 --- 将赛季表中本局能用的规则按干员名、盟约名索引。运行时不依赖离线购买模块。
-local 后期副核心 = { 灵巧 = 2, 奥术 = 3, 莱塔尼亚 = 3 }
+local 前期副核心 = { 精准 = 2, 助力 = 2 }
+local 后期副核心 = { 灵巧 = 2, 奥术 = 3 }
 local 优先补位截止回合 = 4
 local 后期起始回合 = 8
 local 前期盟约 = { 灵巧 = true, 奇迹 = true, 精准 = true, 助力 = true }
 local 前期优先干员 = { 镜匠 = true }
-local 开放阵营 = { 莱塔尼亚 = true }
+local 开放阵营 = { 莱塔尼亚 = 3 }
 local 阵营列表 = { "炎", "萨尔贡", "维多利亚", "谢拉格", "阿戈尔", "叙拉古", "卡西米尔", "乌萨斯", "伊比利亚", "莱塔尼亚" }
 local 阵营盟约 = {}
 for _, name in ipairs(阵营列表) do 阵营盟约[name] = true end
@@ -939,12 +995,14 @@ local 整备盟约 = { "远见", "奇迹" }
 
 -- 截止回合当天仍生效。仅在决策时换算，不改卡面本数、整局限购或已部署记录。
 local 临时干员本数 = {
+    折光 = { 截止回合 = 12, 本数 = 4 },
+    黑键 = { 截止回合 = 13, 本数 = 2 },
     镜匠 = { 截止回合 = 10, 本数 = 5 },
     云迹 = { 截止回合 = 13, 本数 = 5 },
     空弦 = { 截止回合 = 13, 本数 = 5 },
     霍尔海雅 = { 截止回合 = 14, 本数 = 5 },
     艾雅法拉 = { 截止回合 = 15, 本数 = 6 },
-    华法琳 = { 截止回合 = 12, 本数 = 5 },
+    华法琳 = { 截止回合 = 13, 本数 = 5 },
 }
 
 local function 策略本数(state, oper, baseLevel)
@@ -1061,6 +1119,7 @@ end
 
 local function bondEnabled(state, data, name)
     if data.activeBonds and not data.activeBonds[name] then return false end
+    if 开放阵营[name] then return true end
     if 前期双核心(state) then return 前期盟约[name] end
     -- 只统计当前策略目标。迅捷、聚合等即使在本规程开放，也不参与换人或配合评分。
     return name == coreBond or 后期副核心[name] ~= nil or name == "奇迹" or name == "远见"
@@ -1078,7 +1137,6 @@ end
 --- 普通与精锐同名只算一人。只有远见、奇迹计入整备区，未知格只占容量。
 --- target、card 用于模拟换人，ignoreSlot 用于检查卖掉该副本后还能否维持整备盟约。
 local function formation(state, data, target, card, ignoreSlot)
-    local early = 前期双核心(state)
     local result = { field = {}, owned = {}, counts = {}, core = 0, factionCount = 0 }
     local function count(oper, kind)
         if not oper or not oper.name or oper.unknown then return end
@@ -1088,9 +1146,7 @@ local function formation(state, data, target, card, ignoreSlot)
             result.field[name] = oper
             if oper.core or bonds[coreBond] then result.core = result.core + 1 end
             for bond in pairs(bonds) do
-                -- 前七回合不主动凑阵营，自然凑齐的莱塔尼亚仍须计数和保护。
-                local faction = 开放阵营[bond] and (not data.activeBonds or data.activeBonds[bond])
-                if bond ~= "远见" and bond ~= "奇迹" and (faction or bondEnabled(state, data, bond)) then
+                if bond ~= "远见" and bond ~= "奇迹" and bondEnabled(state, data, bond) then
                     result.counts[bond] = (result.counts[bond] or 0) + 1
                 end
             end
@@ -1114,9 +1170,8 @@ local function formation(state, data, target, card, ignoreSlot)
     result.subCore = math.min(2, counts.灵巧 or 0)
     result.arcane = math.min(3, counts.奥术 or 0)
     result.assist = math.min(2, counts.助力 or 0)
-    for name in pairs(开放阵营) do
-        local n = math.min(3, counts[name] or 0)
-        if early and n < 3 then n = 0 end
+    for name, targetCount in pairs(开放阵营) do
+        local n = math.min(targetCount, counts[name] or 0)
         if (not state.锁定阵营 or name == state.锁定阵营) and n > result.factionCount then
             result.faction, result.factionCount = name, n
         end
@@ -1124,7 +1179,18 @@ local function formation(state, data, target, card, ignoreSlot)
     return result
 end
 
--- 识别即可加入目标，只有场上不同名干员能达标。冻结时先登记实际看见的灰卡。
+-- 每次重建目标，避免下回合的冻结预判改写当前回合的副核心。
+local function 更新副核心(state, data)
+    local targets = {}
+    for name, n in pairs(前期双核心(state) and 前期副核心 or 后期副核心) do
+        if bondEnabled(state, data, name) then targets[name] = n end
+    end
+    local faction = state.副核心阵营
+    if faction and bondEnabled(state, data, faction) then targets[faction] = 开放阵营[faction] end
+    state.副核心盟约 = targets
+end
+
+-- 从首回合开始，首次看见莱塔尼亚即加入本局目标。只有场上不同名干员能达标。
 local function 识别副核心阵营(state, data, cards)
     if state.副核心阵营 or not bondEnabled(state, data, "莱塔尼亚") then return end
     for _, oper in pairs(cards) do
@@ -1141,19 +1207,10 @@ local function 当前阵容(state, data)
     识别副核心阵营(state, data, state.已部署格子)
     识别副核心阵营(state, data, state.waitingZoneSlots)
     local team = formation(state, data)
-    if not 前期双核心(state) then
-        local targets = {}
-        for name, n in pairs(后期副核心) do
-            if bondEnabled(state, data, name) and
-                (not 开放阵营[name] or name == state.副核心阵营) then
-                targets[name] = n
-            end
-        end
-        state.副核心盟约 = targets
-        if not state.已激活灵巧 and team.subCore == 2 then
-            state.已激活灵巧 = true
-            log("独立模拟锁定双灵巧")
-        end
+    更新副核心(state, data)
+    if not 前期双核心(state) and not state.已激活灵巧 and team.subCore == 2 then
+        state.已激活灵巧 = true
+        log("独立模拟锁定双灵巧")
     end
     if not state.锁定阵营 and team.factionCount == 3 then
         state.锁定阵营 = team.faction
@@ -1264,20 +1321,20 @@ local function deploymentReason(state, data, before, after, card, old, synergy, 
     local target = 精准目标(state)
     if after.core < math.min(target, before.core) then return end
     if before.subCore == 2 and after.subCore < 2 then return end
-    -- 前期两项副核心同级，不能为补其中一项反复拆掉另一项。
-    if early and after.assist < before.assist then return end
+    -- 前期精准、助力和已识别的阵营同级，不能为补其中一项反复拆掉另一项。
+    if early and (after.assist < before.assist or after.factionCount < before.factionCount) then return end
     if early and after.assist > before.assist then return 2, "补助力", protected end
     if before.arcane >= 2 and after.arcane < before.arcane then return end
     if before.core < target and after.core > before.core then return early and 2 or 1, "补精准", protected end
     local extra = not early and before.core >= target and after.core > before.core
-    local advance = not early and 推进副核心(before, after)
+    local advance = 推进副核心(before, after)
     if extra and not advance and not 可增加精准(state, after) then return end
     -- 同为副核心，不以丢掉另一组进度为代价反复换人。补第三精准时先选损失最小的格子。
     if after.arcane < before.arcane or after.factionCount < before.factionCount then return end
     if before.subCore < 2 and after.subCore == 2 then return 2, "激活副核心", protected end
     if after.subCore < before.subCore then return end
     local elite = old and old.star == 2 and oldLevel >= 4
-    if not early and after.factionCount > before.factionCount and after.factionCount == 3 then
+    if after.factionCount > before.factionCount and after.factionCount == 3 then
         return 2, "激活阵营", protected
     end
     if after.arcane > before.arcane and after.arcane == 3 then
@@ -1287,7 +1344,7 @@ local function deploymentReason(state, data, before, after, card, old, synergy, 
         if after.arcane > before.arcane and after.factionCount > before.factionCount then
             return 4, "补奥术和莱塔尼亚", protected
         end
-        if after.factionCount > before.factionCount then return 4, "补莱塔尼亚", protected end
+        if after.factionCount > before.factionCount then return early and 2 or 4, "补莱塔尼亚", protected end
         if after.arcane > before.arcane then return 4, "补奥术", protected end
     end
     if after.subCore > before.subCore and (not elite or meleeUpgrade) then
@@ -1406,8 +1463,8 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
     local needMiracle = early and miracle < 2 and bondEnabled(state, data, "奇迹")
     log.debug("独立模拟阵容", early and "灵巧+奇迹优先" or "精准优先", "精准", before.core, "目标", target,
         "灵巧", before.counts.灵巧 or 0, "奇迹", miracle, "阵营", state.锁定阵营 or before.faction,
-        "阵营人数", before.factionCount, late and "副核心目标" or "助力", late and state.副核心盟约 or before.assist,
-        "奥术", before.arcane,
+        "阵营人数", before.factionCount, "副核心目标", state.副核心盟约,
+        early and "助力" or "奥术", early and before.assist or before.arcane,
         "远见", before.counts.远见 or 0, "整备区占用", benchCount)
     local best, deferred
     local offers = {}
@@ -1422,8 +1479,7 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
         local keep = old and reserveReason(state, data, after, old, true)
         if keep and benchCount + 1 >= waitingZoneLimit and not freeChoice and not from and
             not (before.core < target and after.core > before.core) and
-            not (early and (after.subCore > before.subCore or after.assist > before.assist)) and
-            not (late and 推进副核心(before, after)) then
+            not (early and after.assist > before.assist) and not 推进副核心(before, after) then
             return
         end
         local function matches(oper)
@@ -1432,7 +1488,7 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
                 local count = before.counts[bond] or 0
                 if old and bondsOf(data, old)[bond] then count = count - 1 end
                 -- 达标后不为多出的同盟干员计配合分。
-                local cap = early and 2 or (late and state.副核心盟约[bond])
+                local cap = state.副核心盟约[bond] or (early and 2)
                 if count > 0 and (not cap or count < cap) and
                     场上目标(state, data, bond) then
                     total = total + 1
@@ -1471,16 +1527,12 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
         local completeAgility = before.subCore < 2 and after.subCore == 2
         local completed = early and ((completeAgility and 1 or 0) + (addMiracle and miracle == 1 and 1 or 0)) or 0
         local progress = early and (after.subCore - before.subCore + (addMiracle and 1 or 0)) or 0
-        -- 双核心进度相同，先让精准或助力达两人，再比较两项副核心合计进度。
-        local secondaryDone = early and ((after.core >= target and 1 or 0) + (after.assist == 2 and 1 or 0)) or 0
-        local secondary = early and (math.min(target, after.core) + after.assist) or 0
-        if late then
-            -- 同级候选先比较达标组数，再比较各组有效人数。兼任干员能同时推进多个目标。
-            for name, n in pairs(state.副核心盟约) do
-                local count = after.counts[name] or 0
-                if count >= n then secondaryDone = secondaryDone + 1 end
-                secondary = secondary + math.min(count, n)
-            end
+        -- 核心进度相同，先比较达标的副核心组数，再比较各组有效人数。
+        local secondaryDone, secondary = 0, 0
+        for name, n in pairs(state.副核心盟约) do
+            local count = name == coreBond and after.core or (after.counts[name] or 0)
+            if count >= n then secondaryDone = secondaryDone + 1 end
+            secondary = secondary + math.min(count, n)
         end
         -- 高本近战优先换本数较低的位置。
         local level, oldLevel = 策略本数(state, card), 策略本数(state, old)
@@ -1516,7 +1568,8 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
     local 补第三奥术 = before.arcane == 2
     -- 除补第三奥术外，整备区已凑好的对子留给合成。
     local function 可补副核心(bonds)
-        if early then return false end
+        -- 前期精准、助力已有专门的整备区规则，另外检查新加入的阵营。
+        if early then return state.副核心阵营 and bonds[state.副核心阵营] and before.factionCount < 3 end
         for name, n in pairs(state.副核心盟约) do
             if bonds[name] and (before.counts[name] or 0) < n then return true end
         end
@@ -1538,8 +1591,7 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
             if not free or i == free or upgrade then
                 local after = formation(state, data, i, card)
                 if direct or (fill and i == free) or (after.core > before.core and (not early or before.core < target)) or
-                    (early and (after.subCore > before.subCore or after.assist > before.assist)) or
-                    (late and 推进副核心(before, after)) then
+                    (early and after.assist > before.assist) or 推进副核心(before, after) then
                     if consider(card, nil, nil, i, after, from) then deployable = true end
                 end
             end
@@ -1574,7 +1626,7 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
         -- 先调动整备区同名卡，付费副本用于凑对。兼任干员能上场时不再比较纯留牌。
         local preferField = dual or 阵营医疗(card.prof, card.bonds)
         local useBench = not freeChoice and not fielded and before.owned[card.name] and
-            (preferField or (late and not shopOnly and 可补副核心(card.bonds)))
+            (preferField or (not shopOnly and 可补副核心(card.bonds)))
         if not useBench and (not fielded or fill) then
             local deployable = considerDeployment(card)
             if preferField and deployable then return end
@@ -1741,7 +1793,7 @@ local function mergeConfirmed(state, card, beforeSlots, reward)
 end
 
 --买卡:双击卡位购买(单击只是选中,隔久了再点会变成取消),买后卡位清空成灰板(NO INFO);
---购买成功判定:比对整备区占用快照,新出现一格=已落位,返回落位格位(后续部署直接从这里拖);
+-- 购买成功后按整备区差异定位干员。独立模拟单卡附赠的召唤物单独登记。
 --新卡补的是最靠前的空位(三合一可能留下中间空位,不一定在占用末尾);
 --合成会消耗新卡，不一定有新格，交给 mergeConfirmed 和 addAndMerge 处理。
 local buyCard = function(card, state)
@@ -1766,7 +1818,7 @@ local buyCard = function(card, state)
     -- 买入最后一格也会弹“干员已满”。先确认新增格，避免漏记并中断原定的上场或替换。
     local landingGrid, full
     for _ = 1, 7 do
-        landingGrid = waitingZoneNewSlot(state, beforeSlots)
+        landingGrid = waitingZoneNewSlot(state, beforeSlots, not merging and card)
         if landingGrid then break end
         full = full or findOne("卫戍协议整备区已满", .88)
         ssleep(.5)
@@ -1888,9 +1940,10 @@ local function 清理禁用干员(state)
     end
 end
 
---- 售出一次后原格仍有人，按召唤物处理。每个空闲落点最多尝试一次。
+--- 附赠召唤物和售后仍在原格的棋子共用落点，每个空闲格最多尝试一次。
 local function 部署召唤物(state, from, origin)
     state.waitingZoneSlots[from] = { unknown = true }
+    if state.mode == "独立模拟" then state.waitingZoneSlots[from].召唤物 = true end
     for i, slot in ipairs(state.召唤物格子 or {}) do
         if not slot.已占用 then
             if not appear("卫戍协议战斗准备就绪", 1, .1) then return end
@@ -1911,6 +1964,17 @@ local function 部署召唤物(state, from, origin)
         end
     end
     log("召唤物无可用落点，保留整备格", from)
+end
+
+-- 先结算干员和连锁奖励，再从各自的整备格直接部署附赠召唤物，不试卖。
+local function 处理附赠召唤物(state)
+    if state.mode ~= "独立模拟" then return end
+    for slot, p in ipairs(整备区) do
+        local oper = state.waitingZoneSlots[slot]
+        if oper and oper.召唤物 and oper.待部署 then
+            部署召唤物(state, slot, { p[1] + 整备区偏移(state), p[2] })
+        end
+    end
 end
 
 -- 独立模拟里，调位和从整备区上场都直接划完朝向，不依赖短暂的选向提示。
@@ -2186,6 +2250,7 @@ local function 处理三选一奖励(state, data, rewards)
             end
         end
     end
+    处理附赠召唤物(state)
 end
 
 --合成后右起三个卡位为免费奖励。沿用各模式的选人和部署策略，领取后也可能再次合成。
@@ -2265,7 +2330,7 @@ local choose = function(state, data, onlyFree)
         local landingGrid
         if not merging then
             for _ = 1, 4 do
-                landingGrid = waitingZoneNewSlot(state, beforeSlots)
+                landingGrid = waitingZoneNewSlot(state, beforeSlots, card)
                 if landingGrid then break end
                 ssleep(.5)
             end
@@ -2333,6 +2398,7 @@ local execute = function(plan, state, data, failedSlots)
             elseif pick.action == "deploy" then
                 deployPick(state, pick, landingGrid, data)
             end
+            处理附赠召唤物(state)
         else
             failedSlots[card.slot] = true
             if state.mode == "独立模拟" then return "retry" end
@@ -2546,17 +2612,19 @@ end
 
 -- 进阶增员道具可能连续送两张。首张触发合成时，第二张可能直接填回原格。
 -- 在领取合成奖励前复核可能被吃掉的格子，不能用旧名字出售回填的干员。
-local function 登记道具增员(state, data, before)
+local function 登记道具增员(state, data, before, count)
     ssleep(2)
     -- 整备格可能先腾空，稍后才显示零价候选。等动画稳定再核对增员和合成。
     local reward = 等待免费卡位(3, 1)
     local after = 整备区快照(state)
+    local first, summon
+    if count == 1 and not reward then first, summon = 单张新增格(before, after) end
     local observed = {}
     for slot, occupied in ipairs(after) do
         local old = state.waitingZoneSlots[slot]
         local info = old and old.star == 1 and data.operators[old.name]
         local merging = info and willMerge(state, { name = old.name, upgradeCount = info.upgradeCount })
-        if occupied and (not before[slot] or (reward and merging)) then
+        if occupied and slot ~= summon and (not before[slot] or (reward and merging)) then
             local p = 整备区[slot]
             local name, closed = 读取格位名称(data, { p[1] + 整备区偏移(state), p[2] }, false)
             observed[slot] = name or false
@@ -2586,6 +2654,10 @@ local function 登记道具增员(state, data, before)
             waitingZonePut(state, slot, name, 1, data.operators[name].bonds)
             state.waitingZone1Star[name] = (state.waitingZone1Star[name] or 0) + 1
         end
+    end
+    if summon then
+        登记附赠召唤物(state, summon, observed[first] or "道具增员", first)
+        处理附赠召唤物(state)
     end
     if reward and choose(state, data, true) then return false end
     清理禁用干员(state)
@@ -2653,7 +2725,7 @@ local function 待配发装备(state, data, skipped)
 end
 
 local function 处理道具奖励(state, data, name, before)
-    if 增员道具[name] then return 登记道具增员(state, data, before) end
+    if 增员道具[name] then return 登记道具增员(state, data, before, 增员道具[name]) end
     local count = name == "寻呼模块" and 3 or 6
     if not 等待免费卡位(count, 4) then return false end
     if name == "寻呼模块" then return not choose(state, data, true) end
@@ -2828,6 +2900,7 @@ local function 冻结目标干员(state, data, cardCount, occupied, blocked)
     if #cards == 0 then return false end
     log("独立模拟冻结候选", cards)
     识别副核心阵营(state, data, cards)
+    更新副核心(state, data)
     local nextRound = setmetatable({ round = state.round + 1 }, { __index = state })
     local pick = independentPlan(cards, nextRound, data, occupied, false, true)[1]
     return pick or 留对腾位(nextRound, data, cards, occupied)
@@ -3005,7 +3078,7 @@ local function 换位步骤(state, target, data)
 end
 
 local function 调整站位(state, plan, data)
-    local target = {}
+    local target = { mode = state.mode, bossRound = state.bossRound }
     初始化独立部署格子(target, plan, #state.已部署格子 == 9)
     target.已部署格子 = 编排站位(state, target, data)
     local steps = target.已部署格子 and 换位步骤(state, target, data)
@@ -3022,10 +3095,13 @@ local function 调整站位(state, plan, data)
     for step, move in ipairs(steps) do
         local i, src, dest = move.index, move.src, move.dest
         local tile, direction = 部署点和朝向(dest)
-        log("场上调位", state.已部署格子[i].name, src[1], src[2], "到", dest[1], dest[2], "步骤", step, #steps)
+        -- 首次换阵时旧阵仍存着普通回合的触点，按当前视角和本步实际起始格重算。
+        local origin = 场上拖动起点(state, src)
+        log("场上调位", state.已部署格子[i].name, src[1], src[2], "到", dest[1], dest[2],
+            "步骤", step, #steps, "起点", origin, "落点", tile)
         state.换阵中 = true
         ssleep(.3) -- 等上一动作的视角复位。
-        独立模拟拖动部署(map1[src[1]][src[2]], tile, direction)
+        独立模拟拖动部署(origin, tile, direction)
         -- 划完朝向即按成功同步交换双方，避免提示漏识别导致停手或重复拖动。
         更新部署坐标(state, i, dest)
         if move.other then 更新部署坐标(state, move.other, move.back) end
@@ -3571,6 +3647,48 @@ local function 读取回合生命值()
     if not mismatch then return first end
 end
 
+-- 分级悬赏从左到右取首个明确的 I / II。W·悬赏等无等级的首领选项沿用原顺序。
+local function 补给道具序号(names)
+    local first, ordinary, graded, boss
+    for i = 1, 3 do
+        local name = names[i]
+        if name and name ~= "" then
+            first = first or i
+            if not name:find("悬赏", 1, true) then
+                ordinary = ordinary or i
+            elseif name:find("·悬赏$") then
+                boss = true
+            elseif name ~= "悬赏" then
+                graded = true
+                -- 先合并混写的等级，再匹配整个后缀。ⅡI 是 III，ⅢⅢI 也不能只读末尾的 I。
+                local text = name:upper():gsub("Ｉ", "I"):gsub("ı", "I"):gsub("Ⅰ", "I"):gsub("Ⅱ", "II")
+                local tier = text:match("([A-Z0-9]+)$")
+                -- 归一化后仍有 Unicode 罗马数字（U+2160～U+217F）时拒选。
+                if (tier == "I" or tier == "II") and not text:find("\226\133[\160-\191]") then return i end
+            end
+        end
+    end
+    -- 首领名字偶尔只剩“悬赏”二字，用同批其他首领的后缀区分；全都漏读时重试。
+    if boss and not graded then return first end
+    return ordinary
+end
+
+local function 选择独立补给()
+    local names = {}
+    for i = 1, 3 do
+        names[i] = ocrText("卫戍协议道具补给名称ocr范围列表" .. i)
+        log.debug("第", i, "个道具", names[i])
+    end
+    local slot = 补给道具序号(names)
+    if not slot then return false end
+    log("选择道具补给", slot, names[slot])
+    tap("卫戍协议道具补给选择列表" .. slot)
+    ssleep(.5)
+    tap("卫戍协议道具补给确认选择列表" .. slot)
+    ssleep(1.5)
+    return true
+end
+
 --- 可传入当前规程等级，仅用于过滤未开放的盟约，游戏内仍沿用已选规程。
 autochess.卫戍协议独立模拟通关循环 = function(规程等级)
     log("卫戍协议独立模拟尝试通关循环")
@@ -3669,19 +3787,19 @@ autochess.卫戍协议独立模拟通关循环 = function(规程等级)
         return findOne("卫戍协议结算返回主页") or findOne("卫戍协议返回主页")
     end
 
+    local supplyMisses = 0
     local function waitForPreparation()
         if isSettlement() then return "结算" end
         if findOne("卫戍协议首页") then return "首页" end
         if findOne("卫戍协议道具补给") then
             log("道具补给")
             ssleep(.2)
-            for i = 1, 3 do
-                log.debug("第", i, "个道具", ocro("卫戍协议道具补给名称ocr范围列表" .. i))
+            if 选择独立补给() then
+                supplyMisses = 0
+            else
+                supplyMisses = supplyMisses + 1
+                if supplyMisses >= 3 then return "补给未确认" end
             end
-            tap("卫戍协议道具补给选择列表1")
-            ssleep(.5)
-            tap("卫戍协议道具补给确认选择列表1")
-            ssleep(1.5)
         elseif findOne("卫戍协议战斗准备就绪") then
             return "准备"
         end
@@ -3691,6 +3809,10 @@ autochess.卫戍协议独立模拟通关循环 = function(规程等级)
         local phase = wait(waitForPreparation, 120, .3)
         if phase == "首页" then return true end
         if phase == "结算" then break end
+        if phase == "补给未确认" then
+            log("连续三次未识别到可选补给，保留本局")
+            return false
+        end
         if phase ~= "准备" then
             log("未等到第" .. roundNo .. "回合准备，检查结算页")
             break
