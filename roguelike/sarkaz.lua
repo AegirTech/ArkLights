@@ -1199,8 +1199,8 @@ sarkaz.蓝图分队 = function()
             if not findOne("萨卡兹_不期而遇判断") then
                 --第二列没有刷新出不期而遇，直接返回放弃探索
                 toast('没有刷新出不期而遇，准备放弃')
-                findTap('战略退出')
-                disappear('战略退出')
+                findTap('战略返回')
+                disappear('战略返回')
                 appear('萨卡兹_常规行动')
                 return
                 --return zl_repos_path('萨卡兹_放弃本次探索')
@@ -2005,7 +2005,7 @@ path.萨卡兹的无终奇语前瞻投资 = function()
     if not zl_skip_coin then zl_shop_coin() end
     if zl_only_coin then
         log('只是投币，准备退出')
-        findTap('战略退出')
+        findTap('战略返回')
         appear('萨卡兹_放弃本次探索', 3)
         return true
     end
