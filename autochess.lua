@@ -1021,6 +1021,7 @@ local 临时干员本数 = {
     镜匠 = { 截止回合 = 10, 本数 = 5 },
     云迹 = { 截止回合 = 13, 本数 = 5 },
     空弦 = { 截止回合 = 13, 本数 = 5 },
+    Mon3tr = { 截止回合 = 15, 本数 = 4 },
     霍尔海雅 = { 截止回合 = 14, 本数 = 5 },
     艾雅法拉 = { 截止回合 = 15, 本数 = 6 },
     华法琳 = { 截止回合 = 13, 本数 = 5 },
@@ -1461,6 +1462,35 @@ local function 仅限整备区(card)
     return card.格子Kind == "近战格子" and not 近战职业[card.prof]
 end
 
+-- 镜匠和其他能上近战位的近卫、重装一起计数。只有购买镜匠时可以超过前两张。
+local function 近战位干员(name, info, data)
+    return info and 近战职业[info.prof] and
+        (info.格子Kind or 格子KindOf(info, name, data)) == "近战格子"
+end
+
+-- 前三回合共用两张额度。按确认买入的张数累计，合成、换人和出售不返还。
+local function 剩余近战购买数(state, data)
+    if not state.round or state.round < 1 or state.round > 3 then return end
+    local remaining = 2
+    for name, count in pairs(state.purchases) do
+        if 近战位干员(name, data.operators[name], data) then
+            remaining = remaining - count
+            if remaining <= 0 then return 0 end
+        end
+    end
+    return remaining
+end
+
+-- 按卡面本数分组，镜匠的临时本数只影响原有的升档和保护判断。
+local function 一本近战优先级(card)
+    if card.level ~= 1 or card.格子Kind ~= "近战格子" or not 近战职业[card.prof] then return end
+    if card.name == "镜匠" then return 5 end
+    if card.name == "摆渡人" then return 4 end
+    if card.prof == "TANK" then return 3 end
+    if card.name == "拉普兰德" then return 2 end
+    return 1
+end
+
 -- 阵营激活后，场上成员和在整备区叠层的复奏都可以继续买到精锐。
 local function 追购阵营副本(state, data, team, card)
     if not state.锁定阵营 or not card.bonds[state.锁定阵营] then return false end
@@ -1483,11 +1513,19 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
         "阵营人数", before.factionCount, "副核心目标", state.副核心盟约,
         early and "助力" or "奥术", early and before.assist or before.arcane,
         "远见", before.counts.远见 or 0, "整备区占用", benchCount)
-    local best, deferred
+    local best, deferred, bestMelee, meleePriority
     local offers = {}
     if not freeChoice then
+        local remaining = 剩余近战购买数(state, data)
         for _, card in ipairs(cards) do
-            if card.buyable and card.name then offers[card.name] = (offers[card.name] or 0) + 1 end
+            if card.buyable and card.name then
+                local count = (offers[card.name] or 0) + 1
+                -- 同批留对也只能按剩余额度计算，避免只够买一张却为凑对花钱。
+                if remaining and card.name ~= "镜匠" and 近战位干员(card.name, card, data) then
+                    count = math.min(count, remaining)
+                end
+                offers[card.name] = count
+            end
         end
     end
     local function consider(card, priority, reason, index, after, from)
@@ -1578,7 +1616,15 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
                 level - oldLevel,
                 old and state.waitingZone1Star[old.name] and -1 or 0 },
         }
-        if betterPick(pick, best) then best = pick end
+        -- 只在可付费购买的一本近战之间排序。同档及同名不同落点仍比较原有阵容收益。
+        local order = not freeChoice and not from and 一本近战优先级(card)
+        if order then
+            if not bestMelee or order > meleePriority or (order == meleePriority and betterPick(pick, bestMelee)) then
+                bestMelee, meleePriority = pick, order
+            end
+        elseif betterPick(pick, best) then
+            best = pick
+        end
         return true
     end
     local function 阵营医疗(prof, bonds)
@@ -1619,6 +1665,7 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
     end
     local function evaluateCard(card)
         if not card.buyable or not card.name or card.name == "" or 禁用干员(state, card) then return end
+        if offers[card.name] == 0 then return end -- 前三回合近战已买满，免费奖励和整备区调动不受限
         if not freeChoice and state.腾位回合 == state.round and state.腾位售出 == card.name then return end
         -- 已持有星源时，补位、留对、合成和冻结都不再追加付费购买。
         if not freeChoice and card.name == "星源" and before.owned[card.name] then return end
@@ -1708,6 +1755,8 @@ local function independentPlan(cards, state, data, benchCount, freeChoice, shopO
         end
     end
     for _, card in ipairs(cards) do evaluateCard(card) end
+    -- 组内胜出的近战用自身实际收益与远程、医疗、高本和整备区方案比较。
+    if bestMelee and betterPick(bestMelee, best) then best = bestMelee end
     return best and { best } or {}, deferred
 end
 
@@ -2617,8 +2666,10 @@ local function 配发装备(state, slot, origin, index, name)
     ssleep(.15)
     if 装备区快照(state, slot) then return false end
     if name == "人事部文档" then
-        添加部署格子(state, state.远程备选, "远程格子")
+        local xy = state.远程备选
+        添加部署格子(state, xy, "远程格子")
         state.远程备选 = nil
+        log("人事部文档已启用远程备选格", state.mapId, xy[1], xy[2], xy.朝向 or "右")
     elseif name == "博士投影" then
         oper.投影回合 = state.round
     elseif 装备类别[name] ~= "一次性" then
@@ -2713,7 +2764,7 @@ local function 结算博士投影(state)
     end
 end
 
--- 按本轮已识别的顺序先用一次性，再分配常驻。弹窗领奖或增员后需要重读装备区。
+-- 先用人事部文档开放远程备选格，再按原顺序处理其他一次性和常驻装备。
 local function 待配发装备(state, data, skipped)
     local slots = 装备区快照(state)
     local items = {}
@@ -2736,6 +2787,8 @@ local function 待配发装备(state, data, skipped)
         end
     end
     table.sort(items, function(a, b)
+        local aDoc, bDoc = a.name == "人事部文档", b.name == "人事部文档"
+        if aDoc ~= bDoc then return aDoc end
         local aOnce, bOnce = 装备类别[a.name] == "一次性", 装备类别[b.name] == "一次性"
         if aOnce ~= bOnce then return aOnce end
         return a.slot < b.slot
@@ -3057,7 +3110,7 @@ local function 换位步骤(state, target, data)
         -- m12 普通阵满员时两个常用中转点都被占用，转向可借用同图另一套方案的地面格。
         local other = state.bossRound and state.普通部署方案 or state.首领部署方案
         for _, group in ipairs({ state.部署方案.近战, target.部署方案.近战, { { 3, 4 }, { 4, 4 } },
-                第二近战位兼容远程(state) and other and other.近战 or {} }) do
+            第二近战位兼容远程(state) and other and other.近战 or {} }) do
             for _, xy in ipairs(group) do
                 if not occupied[部署点和朝向(xy)] then return xy end
             end
@@ -3677,6 +3730,10 @@ end
 
 -- 分级悬赏从左到右取首个明确的 I / II。W·悬赏等无等级的首领选项沿用原顺序。
 local function 补给道具序号(names)
+    -- 先检查全部三个选项，避免左侧的低阶悬赏抢先返回。人事部记录只刷新商店。
+    for i = 1, 3 do
+        if names[i] == "人事部文档" then return i end
+    end
     local first, ordinary, graded, boss
     for i = 1, 3 do
         local name = names[i]

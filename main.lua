@@ -127,7 +127,7 @@ end
 if dev_mode and getPackageName() ~= "com.bilabila.arknightsspeedrun2" then
     log.debug("dev mode")
     ssleep(1) --防止启动过快下方信息影响截图
-    --autochess.卫戍协议独立模拟通关循环()
+    autochess.卫戍协议独立模拟通关循环()
     exit()
 end
 
