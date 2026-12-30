@@ -10545,6 +10545,21 @@ path.卫戍协议自动借人 = function()
     return autochess.自动借人()
 end
 
+path.卫戍协议独立模拟 = function()
+    log("卫戍协议开始")
+    autochess.卫戍协议进入()
+
+    while true do
+        if not_use_ocr then
+            toast("必须要使用ppocr运行")
+            exit()
+        else
+            autochess.卫戍协议独立模拟通关循环()
+        end
+    end
+    autochess.卫戍协议奖励()
+end
+
 path.保全 = function()
     path.跳转("首页")
     tap("面板作战")

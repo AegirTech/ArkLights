@@ -1254,12 +1254,16 @@ show_extra_ui = function()
     addTextView(layout, "角标目标")
     ui.addSpinner(layout, "autochess_badeg_goal", { "黄色角标(通关3次)", "彩色角标(通关6次)" }, 0)
     newRow(layout)
-    addButton(layout, nil, "卫戍协议开始",
+    addButton(layout, nil, "极速模拟开始",
         make_jump_ui_command(layout, nil,
             "extra_mode='卫戍协议';extra_mode_multi=true;lock:remove(main_ui_lock)"))
     addButton(layout, nil, "自动借人",
         make_jump_ui_command(layout, nil,
             "extra_mode='卫戍协议自动借人';extra_mode_multi=true;lock:remove(main_ui_lock)"))
+    addButton(layout, nil, "独立模拟(测试)",
+        make_jump_ui_command(layout, nil,
+            "extra_mode='卫戍协议独立模拟';extra_mode_multi=true;lock:remove(main_ui_lock)"))
+
     -------------------------------------------------------------
     -- addTitle(layout, "宝石铭刻")
     -- addInfo(layout, "最好是1080p，平板模式")
