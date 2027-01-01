@@ -732,7 +732,7 @@ zl.fight_name_ocr = function(rogueType)
             end
             ssleep(.1)
         end, 6, .2) then
-        findTap('战略退出')
+        findTap('战略返回')
         return false
     end
 

@@ -435,7 +435,7 @@ hlsh.诡意行商处理 = function()
     if not zl_skip_coin then zl_shop_coin() end
     if zl_only_coin then
         log('只是投币，准备退出')
-        findTap('战略退出')
+        findTap('战略返回')
         appear('黑流树海_放弃本次探索', 3)
         return true
     end
